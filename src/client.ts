@@ -1,0 +1,379 @@
+import { MapSocketError } from './errors.js';
+import { formatLatLng, HttpClient, isBrowser, seg, type FetchLike } from './http.js';
+import * as shared from './shared.js';
+import type {
+  Beacon,
+  CheckPointsInput,
+  ContextResponse,
+  CreateBeaconInput,
+  CreateGeofenceInput,
+  CreatePlaceInput,
+  CreateTripInput,
+  ElevationOptions,
+  ElevationResponse,
+  FraudBlockItem,
+  FraudBlockResult,
+  FraudUnblockResult,
+  GeoEvent,
+  Geofence,
+  GeofenceCheckResult,
+  GeofenceWithDistance,
+  ImportGeofencesInput,
+  ImportGeofencesResult,
+  LatLng,
+  ListBeaconsParams,
+  ListEventsParams,
+  ListGeofencesParams,
+  ListGeofenceUsersParams,
+  ListPlacesParams,
+  ListTripsParams,
+  ListUsersParams,
+  Place,
+  PlaceWithDistance,
+  PointCheckResult,
+  SearchGeofencesParams,
+  SearchPlacesParams,
+  SearchUsersParams,
+  TrackedUser,
+  TrackedUserWithDistance,
+  TrackInput,
+  TrackResponse,
+  Trip,
+  TripResult,
+  UpdateTripInput,
+  UpsertBeaconInput,
+  UpsertGeofenceInput,
+  Verification,
+} from './types.js';
+
+export interface MapSocketOptions {
+  /** `sk_live_…`: server only. Every endpoint. */
+  secretKey?: string;
+  /** `pk_live_…`: track, context, search, elevation, checks and trip create/update. */
+  publishableKey?: string;
+  /** Default `https://api.mapsocket.com`. */
+  baseUrl?: string;
+  /** Per attempt. Default 10000. */
+  timeoutMs?: number;
+  /** Automatic retries on 429 `rate_limited`, 502/503/504 and network errors. Default 3; 0 turns them off. */
+  maxRetries?: number;
+  /** A fetch implementation. Default: the global `fetch`. */
+  fetch?: FetchLike;
+  /**
+   * Allow a secret key in a browser. Never do this in a page real users load: anyone could read the key.
+   * Use the publishable key, or `@mapsocket/sdk/browser`.
+   */
+  dangerouslyAllowBrowser?: boolean;
+}
+
+abstract class Resource {
+  constructor(protected readonly http: HttpClient) {}
+}
+
+/** Geofence CRUD, import, search and checks. */
+export class Geofences extends Resource {
+  /** `GET /v1/geofences` (secret key). */
+  async list(params: ListGeofencesParams = {}): Promise<Geofence[]> {
+    const res = await this.http.request<{ geofences?: Geofence[] }>('GET', '/v1/geofences', { query: { ...params } });
+    return res?.geofences ?? [];
+  }
+
+  /** `POST /v1/geofences` (secret key). */
+  async create(input: CreateGeofenceInput): Promise<Geofence> {
+    const res = await this.http.request<{ geofence: Geofence }>('POST', '/v1/geofences', { body: input });
+    return res.geofence;
+  }
+
+  /** `GET /v1/geofences/{tag}/{externalId}` (secret key). */
+  async get(tag: string, externalId: string): Promise<Geofence> {
+    const res = await this.http.request<{ geofence: Geofence }>('GET', `/v1/geofences/${seg(tag)}/${seg(externalId)}`);
+    return res.geofence;
+  }
+
+  /** `PUT /v1/geofences/{tag}/{externalId}`: create or replace (secret key). */
+  async upsert(tag: string, externalId: string, input: UpsertGeofenceInput): Promise<Geofence> {
+    const res = await this.http.request<{ geofence: Geofence }>('PUT', `/v1/geofences/${seg(tag)}/${seg(externalId)}`, {
+      body: input,
+    });
+    return res.geofence;
+  }
+
+  /** `DELETE /v1/geofences/{tag}/{externalId}` (secret key). */
+  async delete(tag: string, externalId: string): Promise<void> {
+    await this.http.request<void>('DELETE', `/v1/geofences/${seg(tag)}/${seg(externalId)}`);
+  }
+
+  /** `POST /v1/geofences/import`: a GeoJSON FeatureCollection or a CSV (secret key). */
+  async import(input: ImportGeofencesInput): Promise<ImportGeofencesResult> {
+    return this.http.request<ImportGeofencesResult>('POST', '/v1/geofences/import', { body: input });
+  }
+
+  /** `GET /v1/search/geofences`: geofences near a point, nearest first. */
+  async search(params: SearchGeofencesParams): Promise<GeofenceWithDistance[]> {
+    const res = await this.http.request<{ geofences?: GeofenceWithDistance[] }>('GET', '/v1/search/geofences', {
+      query: { near: formatLatLng(params.near), radius: params.radius, tags: params.tags, limit: params.limit },
+    });
+    return res?.geofences ?? [];
+  }
+
+  /** `POST /v1/geofences/check`: which geofences contain each of up to 1000 points. Stateless, fires no events. */
+  async check(input: CheckPointsInput): Promise<PointCheckResult[]> {
+    const res = await this.http.request<{ results?: PointCheckResult[] }>('POST', '/v1/geofences/check', { body: input });
+    return res?.results ?? [];
+  }
+
+  /** `GET /v1/geofences/{tag}/{externalId}/check`: is a point inside this geofence, and how far from its edge. */
+  async checkOne(tag: string, externalId: string, point: LatLng): Promise<GeofenceCheckResult> {
+    return this.http.request<GeofenceCheckResult>('GET', `/v1/geofences/${seg(tag)}/${seg(externalId)}/check`, {
+      query: { coordinates: formatLatLng(point) },
+    });
+  }
+
+  /** `GET /v1/geofences/{tag}/{externalId}/users`: users inside this geofence now (secret key). */
+  async listUsers(tag: string, externalId: string, params: ListGeofenceUsersParams = {}): Promise<TrackedUser[]> {
+    const res = await this.http.request<{ users?: TrackedUser[] }>('GET', `/v1/geofences/${seg(tag)}/${seg(externalId)}/users`, {
+      query: { ...params },
+    });
+    return res?.users ?? [];
+  }
+}
+
+/** Trips: a user travelling to a destination geofence, with ETA and arrival events. */
+export class Trips extends Resource {
+  /** `GET /v1/trips` (secret key). */
+  async list(params: ListTripsParams = {}): Promise<Trip[]> {
+    const res = await this.http.request<{ trips?: Trip[] }>('GET', '/v1/trips', { query: { ...params } });
+    return res?.trips ?? [];
+  }
+
+  /** `POST /v1/trips`: start a trip. Returns it with the events it fired. */
+  create(input: CreateTripInput): Promise<TripResult> {
+    return shared.createTrip(this.http, input);
+  }
+
+  /** `GET /v1/trips/{id}` (secret key). `id` is the trip's id or externalId. */
+  async get(id: string): Promise<Trip> {
+    const res = await this.http.request<{ trip: Trip }>('GET', `/v1/trips/${seg(id)}`);
+    return res.trip;
+  }
+
+  /** `PATCH /v1/trips/{id}`: change status, destination, mode… Returns it with the events it fired. */
+  update(id: string, input: UpdateTripInput): Promise<TripResult> {
+    return shared.updateTrip(this.http, id, input);
+  }
+
+  /** `DELETE /v1/trips/{id}` (secret key). */
+  async delete(id: string): Promise<void> {
+    await this.http.request<void>('DELETE', `/v1/trips/${seg(id)}`);
+  }
+}
+
+/** Geofence, place, region, beacon and trip events. */
+export class Events extends Resource {
+  /** `GET /v1/events` (secret key), newest first. */
+  async list(params: ListEventsParams = {}): Promise<GeoEvent[]> {
+    const res = await this.http.request<{ events?: GeoEvent[] }>('GET', '/v1/events', { query: { ...params } });
+    return res?.events ?? [];
+  }
+
+  /** `GET /v1/events/{id}` (secret key). */
+  async get(id: string): Promise<GeoEvent> {
+    const res = await this.http.request<{ event: GeoEvent }>('GET', `/v1/events/${seg(id)}`);
+    return res.event;
+  }
+
+  /** `DELETE /v1/events/{id}` (secret key). */
+  async delete(id: string): Promise<void> {
+    await this.http.request<void>('DELETE', `/v1/events/${seg(id)}`);
+  }
+
+  /** `POST /v1/events/{id}/verification`: mark an event accepted or rejected (secret key). */
+  async verify(id: string, verification: Verification): Promise<GeoEvent> {
+    const res = await this.http.request<{ event: GeoEvent }>('POST', `/v1/events/${seg(id)}/verification`, {
+      body: { verification },
+    });
+    return res.event;
+  }
+}
+
+/** Tracked users. */
+export class Users extends Resource {
+  /** `GET /v1/users` (secret key). */
+  async list(params: ListUsersParams = {}): Promise<TrackedUser[]> {
+    const res = await this.http.request<{ users?: TrackedUser[] }>('GET', '/v1/users', { query: { ...params } });
+    return res?.users ?? [];
+  }
+
+  /** `GET /v1/users/{userId}` (secret key). */
+  async get(userId: string): Promise<TrackedUser> {
+    const res = await this.http.request<{ user: TrackedUser }>('GET', `/v1/users/${seg(userId)}`);
+    return res.user;
+  }
+
+  /** `DELETE /v1/users/{userId}`: the user and their location history (secret key). */
+  async delete(userId: string): Promise<void> {
+    await this.http.request<void>('DELETE', `/v1/users/${seg(userId)}`);
+  }
+
+  /** `GET /v1/search/users`: users near a point, nearest first (secret key). */
+  async search(params: SearchUsersParams): Promise<TrackedUserWithDistance[]> {
+    const res = await this.http.request<{ users?: TrackedUserWithDistance[] }>('GET', '/v1/search/users', {
+      query: {
+        near: formatLatLng(params.near),
+        radius: params.radius,
+        updatedAfter: params.updatedAfter,
+        limit: params.limit,
+      },
+    });
+    return res?.users ?? [];
+  }
+}
+
+/** iBeacon and Eddystone beacons (secret key). */
+export class Beacons extends Resource {
+  /** `GET /v1/beacons`. */
+  async list(params: ListBeaconsParams = {}): Promise<Beacon[]> {
+    const res = await this.http.request<{ beacons?: Beacon[] }>('GET', '/v1/beacons', { query: { ...params } });
+    return res?.beacons ?? [];
+  }
+
+  /** `POST /v1/beacons`: create, or update the beacon with the same tag and externalId. */
+  async create(input: CreateBeaconInput): Promise<Beacon> {
+    const res = await this.http.request<{ beacon: Beacon }>('POST', '/v1/beacons', { body: input });
+    return res.beacon;
+  }
+
+  /** `GET /v1/beacons/{tag}/{externalId}`. */
+  async get(tag: string, externalId: string): Promise<Beacon> {
+    const res = await this.http.request<{ beacon: Beacon }>('GET', `/v1/beacons/${seg(tag)}/${seg(externalId)}`);
+    return res.beacon;
+  }
+
+  /** `PUT /v1/beacons/{tag}/{externalId}`: create or replace. */
+  async upsert(tag: string, externalId: string, input: UpsertBeaconInput): Promise<Beacon> {
+    const res = await this.http.request<{ beacon: Beacon }>('PUT', `/v1/beacons/${seg(tag)}/${seg(externalId)}`, {
+      body: input,
+    });
+    return res.beacon;
+  }
+
+  /** `DELETE /v1/beacons/{tag}/{externalId}`. */
+  async delete(tag: string, externalId: string): Promise<void> {
+    await this.http.request<void>('DELETE', `/v1/beacons/${seg(tag)}/${seg(externalId)}`);
+  }
+}
+
+/** Your own (custom) places. Shared OSM places are searched with `searchPlaces`. */
+export class Places extends Resource {
+  /** `GET /v1/places` (secret key). */
+  async list(params: ListPlacesParams = {}): Promise<Place[]> {
+    const res = await this.http.request<{ places?: Place[] }>('GET', '/v1/places', { query: { ...params } });
+    return res?.places ?? [];
+  }
+
+  /** `POST /v1/places` (secret key). Creates, or updates the place with the same externalId. */
+  async create(input: CreatePlaceInput): Promise<Place> {
+    const res = await this.http.request<{ place: Place }>('POST', '/v1/places', { body: input });
+    return res.place;
+  }
+
+  /** `DELETE /v1/places/{id}` (secret key). `id` is the place's id or externalId. */
+  async delete(id: string): Promise<void> {
+    await this.http.request<void>('DELETE', `/v1/places/${seg(id)}`);
+  }
+}
+
+/** Block or unblock users from firing events (secret key). */
+export class Fraud extends Resource {
+  /** `POST /v1/fraud/block`: 1–500 users. */
+  async block(items: FraudBlockItem[]): Promise<FraudBlockResult> {
+    return this.http.request<FraudBlockResult>('POST', '/v1/fraud/block', { body: { items } });
+  }
+
+  /** `POST /v1/fraud/unblock`: 1–500 user ids. */
+  async unblock(userIds: string[]): Promise<FraudUnblockResult> {
+    return this.http.request<FraudUnblockResult>('POST', '/v1/fraud/unblock', {
+      body: { items: userIds.map((userId) => ({ userId })) },
+    });
+  }
+}
+
+/**
+ * The MapSocket API client for servers (Node 20+, Bun, Deno, edge runtimes).
+ *
+ * ```ts
+ * const mapsocket = new MapSocket({ secretKey: process.env.MAPSOCKET_SECRET_KEY });
+ * const geofences = await mapsocket.geofences.list({ tag: 'stores' });
+ * ```
+ */
+export class MapSocket {
+  readonly geofences: Geofences;
+  readonly trips: Trips;
+  readonly events: Events;
+  readonly users: Users;
+  readonly beacons: Beacons;
+  readonly places: Places;
+  readonly fraud: Fraud;
+  /** The key kind this client was made with. */
+  readonly keyType: 'secret' | 'publishable';
+  private readonly http: HttpClient;
+
+  constructor(options: MapSocketOptions) {
+    const { secretKey, publishableKey } = options ?? {};
+    if (secretKey && publishableKey) {
+      throw new MapSocketError(0, 'invalid_options', 'Pass either secretKey or publishableKey, not both.');
+    }
+    const key = (secretKey ?? publishableKey ?? '').trim();
+    if (!key) {
+      throw new MapSocketError(0, 'invalid_options', 'A key is required: new MapSocket({ secretKey: "sk_live_…" }).');
+    }
+    if (secretKey !== undefined && !key.startsWith('sk_')) {
+      throw new MapSocketError(0, 'invalid_options', 'secretKey must be a secret key (sk_live_…).');
+    }
+    if (publishableKey !== undefined && !key.startsWith('pk_')) {
+      throw new MapSocketError(0, 'invalid_options', 'publishableKey must be a publishable key (pk_live_…).');
+    }
+    if (secretKey !== undefined && isBrowser() && !options.dangerouslyAllowBrowser) {
+      throw new MapSocketError(
+        0,
+        'invalid_options',
+        'Secret keys must never ship in browsers; use a publishable key (pk_live_…) or @mapsocket/sdk/browser.',
+      );
+    }
+    this.keyType = secretKey !== undefined ? 'secret' : 'publishable';
+    this.http = new HttpClient({
+      apiKey: key,
+      baseUrl: options.baseUrl,
+      timeoutMs: options.timeoutMs,
+      maxRetries: options.maxRetries,
+      fetch: options.fetch,
+    });
+    this.geofences = new Geofences(this.http);
+    this.trips = new Trips(this.http);
+    this.events = new Events(this.http);
+    this.users = new Users(this.http);
+    this.beacons = new Beacons(this.http);
+    this.places = new Places(this.http);
+    this.fraud = new Fraud(this.http);
+  }
+
+  /** `POST /v1/track`: record a location for a user and get the events it fired. */
+  track(input: TrackInput): Promise<TrackResponse> {
+    return shared.track(this.http, input);
+  }
+
+  /** `GET /v1/context`: geofences, place, country and state at a point. Fires no events. */
+  context(at: LatLng): Promise<ContextResponse> {
+    return shared.getContext(this.http, at);
+  }
+
+  /** `GET /v1/search/places`: places near a point, nearest first. */
+  searchPlaces(params: SearchPlacesParams): Promise<PlaceWithDistance[]> {
+    return shared.searchPlaces(this.http, params);
+  }
+
+  /** `GET /v1/elevation`: ground elevation at 1–100 points. */
+  elevation(points: LatLng[], options: ElevationOptions = {}): Promise<ElevationResponse> {
+    return shared.getElevation(this.http, points, options);
+  }
+}

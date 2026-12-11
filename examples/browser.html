@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MapSocket browser tracking example</title>
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+      button { margin-right: 0.5rem; }
+      pre { background: #f4f4f5; padding: 0.75rem; overflow: auto; max-height: 20rem; }
+    </style>
+  </head>
+  <body>
+    <h1>MapSocket browser tracking</h1>
+    <p>
+      Build the SDK first (<code>npm run build</code>), serve this repo over http (for example
+      <code>npx serve .</code>) and open <code>/examples/browser.html</code>. Replace <code>pk_live_example</code>
+      with a publishable key whose allowed origins include this page. Never put a secret key here.
+    </p>
+    <button id="once">Track once</button>
+    <button id="start">Start tracking (responsive)</button>
+    <button id="stop">Stop</button>
+    <pre id="log"></pre>
+
+    <script type="module">
+      // From npm: import { MapSocket } from '@mapsocket/sdk/browser';
+      import { MapSocket } from '../dist/browser.js';
+
+      const log = (...args) => {
+        document.getElementById('log').textContent += args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') + '\n';
+      };
+
+      MapSocket.initialize('pk_live_example', { logLevel: 'info' });
+      if (!MapSocket.getUserId()) MapSocket.setUserId('web-demo-user');
+
+      MapSocket.on('location', (l) => log('location', l.latitude.toFixed(5), l.longitude.toFixed(5), l.stopped ? '(stopped)' : ''));
+      MapSocket.on('events', (events) => events.forEach((e) => log('event', e.type, e.geofence?.externalId ?? '')));
+      MapSocket.on('error', (e) => log('error', e.code, e.message));
+
+      document.getElementById('once').onclick = async () => {
+        try {
+          const result = await MapSocket.trackOnce();
+          log('tracked; inside', result.geofences.map((g) => g.externalId));
+        } catch {
+          /* already logged by the error listener */
+        }
+      };
+      document.getElementById('start').onclick = () => {
+        MapSocket.startTracking('responsive');
+        log('tracking:', MapSocket.isTracking());
+      };
+      document.getElementById('stop').onclick = () => {
+        MapSocket.stopTracking();
+        log('tracking:', MapSocket.isTracking());
+      };
+    </script>
+  </body>
+</html>

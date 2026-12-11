@@ -1,0 +1,44 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "exactOptionalPropertyTypes": false,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": false,
+    "declaration": true,
+    "noEmit": true,
+    "paths": {
+      "@mapsocket/sdk": [
+        "./src/index.ts"
+      ],
+      "@mapsocket/sdk/webhooks": [
+        "./src/webhooks.ts"
+      ],
+      "@mapsocket/sdk/browser": [
+        "./src/browser.ts"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "test",
+    "examples/node-server.ts",
+    "tsup.config.ts",
+    "vitest.config.ts"
+  ]
+}
