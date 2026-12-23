@@ -28,7 +28,16 @@ export interface HttpClientOptions {
 
 export interface RequestOptions {
   query?: Query;
+  /** Sent as JSON. */
   body?: unknown;
+  /** Sent as it is, instead of `body`: a file's bytes or text. */
+  rawBody?: string | Blob | ArrayBuffer | Uint8Array;
+  /** Content-Type for `rawBody`. Default `application/octet-stream`. */
+  contentType?: string;
+  /** This request's timeout per attempt, instead of the client's. */
+  timeoutMs?: number;
+  /** `false`: never retry, for requests that aren't safe to send twice. */
+  retry?: boolean;
 }
 
 /** True in a browser page or worker (not in Node, Deno, Bun or edge runtimes that merely define `navigator`). */
@@ -146,7 +155,7 @@ export class HttpClient {
       try {
         return await this.send<T>(method, path, options);
       } catch (e) {
-        if (!(e instanceof MapSocketError) || !isRetryable(e) || attempt >= this.maxRetries) throw e;
+        if (!(e instanceof MapSocketError) || !isRetryable(e) || attempt >= this.maxRetries || options.retry === false) throw e;
         const delay = this.retryDelay(attempt, e.retryAfter);
         if (delay === null) throw e;
         await sleep(delay);
@@ -171,18 +180,22 @@ export class HttpClient {
       Accept: 'application/json',
     };
     if (this.userAgent) headers['User-Agent'] = this.userAgent;
-    let body: string | undefined;
-    if (options.body !== undefined) {
+    let body: BodyInit | undefined;
+    if (options.rawBody !== undefined) {
+      headers['Content-Type'] = options.contentType ?? 'application/octet-stream';
+      body = options.rawBody as BodyInit;
+    } else if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(options.body);
     }
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
 
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, this.timeoutMs);
+    }, timeoutMs);
 
     let res: Response;
     let text: string;
@@ -192,7 +205,7 @@ export class HttpClient {
     } catch (e) {
       if (e instanceof MapSocketError) throw e;
       if (timedOut) {
-        throw new MapSocketError(0, 'timeout', `MapSocket request timed out after ${this.timeoutMs} ms`, { cause: e });
+        throw new MapSocketError(0, 'timeout', `MapSocket request timed out after ${timeoutMs} ms`, { cause: e });
       }
       const detail = e instanceof Error ? e.message : String(e);
       throw new MapSocketError(0, 'network_error', `Couldn't reach MapSocket: ${detail}`, { cause: e });

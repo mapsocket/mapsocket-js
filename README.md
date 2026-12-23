@@ -102,6 +102,24 @@ unwrapped). `delete` methods resolve to `undefined`.
 | `beacons.list(params?)` / `create(input)` / `get(tag, externalId)` / `upsert(tag, externalId, input)` / `delete(tag, externalId)` | `/v1/beacons…` |
 | `places.list(params?)` / `create(input)` / `delete(id)` | `/v1/places…` |
 | `fraud.block([{ userId, durationMs?, description? }])` / `fraud.unblock([userId])` | `/v1/fraud/block`, `/v1/fraud/unblock` |
+| `datasets.list()` / `create(input)` / `get(name)` / `update(name, input)` / `delete(name)` | `/v1/datasets…` |
+| `datasets.addColumn(name, { name, type })` / `dropColumn(name, column)` | `/v1/datasets/{name}/columns…` |
+| `datasets.listFeatures(name, { bbox?, limit?, cursor? })` / `features(name, { bbox?, limit? })` (async iterator over every page) | `GET /v1/datasets/{name}/features` |
+| `datasets.getFeature(name, id)` / `putFeature(name, id, feature)` / `deleteFeature(name, id)` | `/v1/datasets/{name}/features/{id}` |
+| `datasets.writeFeatures(name, { upsert?, delete? })` (up to 1000, one transaction) | `POST /v1/datasets/{name}/features` |
+| `datasets.import(name, file, { filename, mode?, idProperty?, layer?, autoColumns? })` / `getImport(name, id)` / `listImports(name)` | `/v1/datasets/{name}/import…` |
+| `datasets.export(name)` | `GET /v1/datasets/{name}/export` |
+
+Hosted datasets: features are GeoJSON with your own `id`; their tiles, from tilesets made in the dashboard, follow every
+write. `datasets.import` sends the file (a string, `Blob`, `ArrayBuffer` or `Uint8Array`) as it is, waits up to 2 minutes
+per attempt and is never retried automatically.
+
+```ts
+await mapsocket.datasets.writeFeatures('stores', {
+  upsert: [{ id: 'store-17', geometry: { type: 'Point', coordinates: [2.3522, 48.8566] }, properties: { status: 'open' } }],
+});
+for await (const store of mapsocket.datasets.features('stores', { bbox: [2, 48, 3, 49] })) console.log(store.id);
+```
 
 Dates may be passed as `Date` objects or ISO strings. Array filters (`types`, `tags`, `status`, `chains`,
 `categories`) are sent comma-separated.
@@ -115,7 +133,7 @@ error code, e.g. `invalid_request`, `invalid_key`, `plan_limit`, `secret_key_req
 
 The client retries automatically, up to `maxRetries` (3) times with exponential backoff and jitter, only on
 429 `rate_limited` (waiting the `Retry-After` the API sent), 502, 503, 504, network errors and timeouts. Other 4xx
-errors, including 429 `monthly_quota_exceeded`, are never retried.
+errors, including 429 `monthly_quota_exceeded`, are never retried, and neither are dataset imports.
 
 ## Webhook quick start
 

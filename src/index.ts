@@ -7,6 +7,7 @@ export {
   Beacons,
   Places,
   Fraud,
+  Datasets,
   type MapSocketOptions,
 } from './client.js';
 export { MapSocketError, WebhookVerificationError } from './errors.js';
