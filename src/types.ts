@@ -798,7 +798,7 @@ export interface ImportDatasetOptions {
   layer?: string;
   /** Add a column for each field the dataset doesn't have yet. Default `false`. */
   autoColumns?: boolean;
-  /** Per attempt, for the upload. Default 120000. */
+  /** Per attempt, for the upload. Default the client's timeout or 120000, whichever is longer. */
   timeoutMs?: number;
 }
 

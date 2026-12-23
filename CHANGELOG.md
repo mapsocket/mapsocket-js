@@ -14,6 +14,11 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
 - Types: `Dataset`, `DatasetColumn`, `Feature`, `FeatureInput`, `FeaturePage`, `WriteFeaturesResult`,
   `DatasetImport` and their inputs.
 
+### Fixed
+
+- A path segment of `.` or `..` (a geofence tag, a feature id…) is refused with `invalid_request`. URLs resolve these,
+  escaped or not, so the request used to reach a different endpoint.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

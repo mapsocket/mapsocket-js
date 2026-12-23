@@ -311,6 +311,9 @@ export class Fraud extends Resource {
   }
 }
 
+/** Uploads and exports wait at least this long per attempt (or the client's timeout, if it's longer). */
+const LONG_TIMEOUT_MS = 120_000;
+
 /** Hosted datasets: your features stored by MapSocket, served as live tiles by tilesets made in the dashboard (secret key). */
 export class Datasets extends Resource {
   /** `GET /v1/datasets`. */
@@ -321,7 +324,7 @@ export class Datasets extends Resource {
 
   /** `POST /v1/datasets`: an empty dataset. */
   async create(input: CreateDatasetInput): Promise<Dataset> {
-    const res = await this.http.request<{ dataset: Dataset }>('POST', '/v1/datasets', { body: input });
+    const res = await this.http.request<{ dataset: Dataset }>('POST', '/v1/datasets', { body: input, idempotent: false });
     return res.dataset;
   }
 
@@ -344,7 +347,10 @@ export class Datasets extends Resource {
 
   /** `POST /v1/datasets/{name}/columns`: `null` on every feature so far. */
   async addColumn(name: string, column: DatasetColumn): Promise<Dataset> {
-    const res = await this.http.request<{ dataset: Dataset }>('POST', `/v1/datasets/${seg(name)}/columns`, { body: column });
+    const res = await this.http.request<{ dataset: Dataset }>('POST', `/v1/datasets/${seg(name)}/columns`, {
+      body: column,
+      idempotent: false,
+    });
     return res.dataset;
   }
 
@@ -355,7 +361,7 @@ export class Datasets extends Resource {
   }
 
   /** `GET /v1/datasets/{name}/features`: one page, in the order features were added. */
-  listFeatures<P = Record<string, unknown>>(name: string, params: ListFeaturesParams = {}): Promise<FeaturePage<P>> {
+  async listFeatures<P = Record<string, unknown>>(name: string, params: ListFeaturesParams = {}): Promise<FeaturePage<P>> {
     return this.http.request<FeaturePage<P>>('GET', `/v1/datasets/${seg(name)}/features`, {
       query: { bbox: params.bbox, limit: params.limit, cursor: params.cursor },
     });
@@ -369,30 +375,38 @@ export class Datasets extends Resource {
     let cursor: string | undefined;
     do {
       const page = await this.listFeatures<P>(name, { ...params, cursor });
-      yield* page.features;
-      cursor = page.nextCursor ?? undefined;
+      yield* page.features ?? [];
+      const next = page.nextCursor ?? undefined;
+      if (next !== undefined && next === cursor) {
+        throw new MapSocketError(0, 'invalid_response', `The features of "${name}" returned the same page twice`);
+      }
+      cursor = next;
     } while (cursor);
   }
 
   /** `GET /v1/datasets/{name}/features/{id}`. */
-  getFeature<P = Record<string, unknown>>(name: string, id: FeatureId): Promise<Feature<P>> {
+  async getFeature<P = Record<string, unknown>>(name: string, id: FeatureId): Promise<Feature<P>> {
     return this.http.request<Feature<P>>('GET', `/v1/datasets/${seg(name)}/features/${seg(String(id))}`);
   }
 
   /** `PUT /v1/datasets/{name}/features/{id}`: create or replace one feature. */
-  putFeature<P = Record<string, unknown>>(name: string, id: FeatureId, feature: Omit<FeatureInput<P>, 'id'>): Promise<Feature<P>> {
+  async putFeature<P = Record<string, unknown>>(name: string, id: FeatureId, feature: Omit<FeatureInput<P>, 'id'>): Promise<Feature<P>> {
     return this.http.request<Feature<P>>('PUT', `/v1/datasets/${seg(name)}/features/${seg(String(id))}`, {
       body: { type: 'Feature', ...feature },
     });
   }
 
-  /** `DELETE /v1/datasets/{name}/features/{id}`. */
+  /** `DELETE /v1/datasets/{name}/features/{id}`. An id of `.` or `..` can't go in a URL, so it's deleted in a batch. */
   async deleteFeature(name: string, id: FeatureId): Promise<void> {
+    if (id === '.' || id === '..') {
+      await this.writeFeatures(name, { delete: [id] });
+      return;
+    }
     await this.http.request<void>('DELETE', `/v1/datasets/${seg(name)}/features/${seg(String(id))}`);
   }
 
   /** `POST /v1/datasets/{name}/features`: up to 1000 upserts and deletes, in one transaction. */
-  writeFeatures<P = Record<string, unknown>>(name: string, input: WriteFeaturesInput<P>): Promise<WriteFeaturesResult> {
+  async writeFeatures<P = Record<string, unknown>>(name: string, input: WriteFeaturesInput<P>): Promise<WriteFeaturesResult> {
     const upsert = input.upsert?.map((f) => ({ type: 'Feature' as const, ...f }));
     return this.http.request<WriteFeaturesResult>('POST', `/v1/datasets/${seg(name)}/features`, {
       body: { upsert, delete: input.delete },
@@ -401,15 +415,16 @@ export class Datasets extends Resource {
 
   /**
    * `POST /v1/datasets/{name}/import`: queue a file, loaded in one transaction. Follow it with `getImport`.
-   * Not retried automatically: an append import sent twice would load the file twice.
+   * Only retried when the API turned it away unread (429 `rate_limited`): an append import sent twice would load the
+   * file twice.
    */
   async import(name: string, file: string | Blob | ArrayBuffer | Uint8Array, options: ImportDatasetOptions): Promise<DatasetImport> {
-    const { timeoutMs = 120_000, ...query } = options;
+    const { timeoutMs = Math.max(this.http.timeoutMs, LONG_TIMEOUT_MS), ...query } = options;
     const res = await this.http.request<{ import: DatasetImport }>('POST', `/v1/datasets/${seg(name)}/import`, {
       query: { ...query },
       rawBody: file,
       timeoutMs,
-      retry: false,
+      idempotent: false,
     });
     return res.import;
   }
@@ -427,8 +442,10 @@ export class Datasets extends Resource {
   }
 
   /** `GET /v1/datasets/{name}/export`: the whole dataset as one FeatureCollection. */
-  export<P = Record<string, unknown>>(name: string, options: { timeoutMs?: number } = {}): Promise<{ type: 'FeatureCollection'; features: Feature<P>[] }> {
-    return this.http.request('GET', `/v1/datasets/${seg(name)}/export`, { timeoutMs: options.timeoutMs ?? 120_000 });
+  async export<P = Record<string, unknown>>(name: string, options: { timeoutMs?: number } = {}): Promise<{ type: 'FeatureCollection'; features: Feature<P>[] }> {
+    return this.http.request('GET', `/v1/datasets/${seg(name)}/export`, {
+      timeoutMs: options.timeoutMs ?? Math.max(this.http.timeoutMs, LONG_TIMEOUT_MS),
+    });
   }
 }
 

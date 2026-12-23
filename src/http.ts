@@ -36,8 +36,11 @@ export interface RequestOptions {
   contentType?: string;
   /** This request's timeout per attempt, instead of the client's. */
   timeoutMs?: number;
-  /** `false`: never retry, for requests that aren't safe to send twice. */
-  retry?: boolean;
+  /**
+   * `false` for requests that aren't safe to send twice (creates, imports): retried only when the API turned them away
+   * before doing anything (429 `rate_limited`), never after a timeout or a 5xx that may have come after the work.
+   */
+  idempotent?: boolean;
 }
 
 /** True in a browser page or worker (not in Node, Deno, Bun or edge runtimes that merely define `navigator`). */
@@ -82,7 +85,14 @@ export function encodeQuery(query: Query | undefined): string {
   return parts.length ? `?${parts.join('&')}` : '';
 }
 
+/**
+ * One escaped path segment. `.` and `..` are refused: URLs resolve them (escaped or not), so `/features/..` would
+ * reach the dataset itself.
+ */
 export function seg(s: string): string {
+  if (s === '.' || s === '..') {
+    throw new MapSocketError(0, 'invalid_request', `"${s}" can't be used in a URL path`);
+  }
   return encodeURIComponent(s);
 }
 
@@ -155,7 +165,8 @@ export class HttpClient {
       try {
         return await this.send<T>(method, path, options);
       } catch (e) {
-        if (!(e instanceof MapSocketError) || !isRetryable(e) || attempt >= this.maxRetries || options.retry === false) throw e;
+        if (!(e instanceof MapSocketError) || !isRetryable(e) || attempt >= this.maxRetries) throw e;
+        if (options.idempotent === false && !(e.status === 429 && e.code === 'rate_limited')) throw e;
         const delay = this.retryDelay(attempt, e.retryAfter);
         if (delay === null) throw e;
         await sleep(delay);

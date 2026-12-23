@@ -83,6 +83,60 @@ describe('datasets', () => {
     expect(busy.calls).toHaveLength(1);
   });
 
+  it('refuses . and .. in paths, which URLs would resolve; deleteFeature sends them in a batch', async () => {
+    const m = mockFetch(json(200, { inserted: 0, updated: 0, deleted: 1 }));
+    const ds = client(m.fetch).datasets;
+    for (const id of ['.', '..']) {
+      await expect(ds.getFeature('stores', id)).rejects.toMatchObject({ code: 'invalid_request' });
+      await expect(ds.putFeature('stores', id, { geometry: feature('x').geometry })).rejects.toMatchObject({ code: 'invalid_request' });
+      await expect(ds.dropColumn('stores', id)).rejects.toMatchObject({ code: 'invalid_request' });
+      await expect(ds.get(id)).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    await ds.deleteFeature('stores', '..');
+    expect(m.calls).toHaveLength(1);
+    expect(`${m.calls[0]!.method} ${m.calls[0]!.url}`).toBe(`POST ${BASE}/v1/datasets/stores/features`);
+    expect(m.calls[0]!.body).toEqual({ delete: ['..'] });
+  });
+
+  it('creates are retried after 429 rate_limited only, not after a 5xx that may have come after the work', async () => {
+    const dataset = { id: 'd1', name: 'stores' };
+    const ok = mockFetch(apiError(429, 'rate_limited', 'Slow down', { 'retry-after': '0' }), json(201, { dataset }));
+    expect(await client(ok.fetch).datasets.create({ name: 'stores' })).toEqual(dataset);
+    expect(ok.calls).toHaveLength(2);
+    const lost = mockFetch(apiError(503, 'unavailable'));
+    await expect(client(lost.fetch).datasets.create({ name: 'stores' })).rejects.toMatchObject({ status: 503 });
+    await expect(client(lost.fetch).datasets.addColumn('stores', { name: 'a', type: 'text' })).rejects.toBeInstanceOf(MapSocketError);
+    expect(lost.calls).toHaveLength(2);
+  });
+
+  it('uploads and exports wait at least two minutes, or the client timeout if it is longer', async () => {
+    const seen: number[] = [];
+    const real = globalThis.setTimeout;
+    const spy = (fn: () => void, ms?: number) => (seen.push(ms ?? 0), real(fn, ms));
+    globalThis.setTimeout = spy as typeof setTimeout;
+    try {
+      const m = mockFetch(json(200, { type: 'FeatureCollection', features: [] }));
+      await client(m.fetch).datasets.export('stores');
+      await new MapSocket({ secretKey: 'sk_live_example', fetch: m.fetch, timeoutMs: 600_000 }).datasets.export('stores');
+    } finally {
+      globalThis.setTimeout = real;
+    }
+    expect(seen).toEqual([120_000, 600_000]);
+  });
+
+  it('the feature iterator stops on a page that repeats, and tolerates a page without features', async () => {
+    const repeat = mockFetch(json(200, { type: 'FeatureCollection', features: [feature('a')], nextCursor: '1' }));
+    const it = async () => {
+      for await (const _ of client(repeat.fetch).datasets.features('stores')) void _;
+    };
+    await expect(it()).rejects.toMatchObject({ code: 'invalid_response' });
+    expect(repeat.calls).toHaveLength(2);
+    const empty = mockFetch(json(200, { type: 'FeatureCollection', nextCursor: null }));
+    const got: unknown[] = [];
+    for await (const f of client(empty.fetch).datasets.features('stores')) got.push(f);
+    expect(got).toEqual([]);
+  });
+
   it('plan limits come back as MapSocketError with the API code', async () => {
     const m = mockFetch(apiError(402, 'plan_limit', 'Your Starter plan includes 50,000 features per project. Upgrade for more.'));
     const err = await client(m.fetch).datasets.writeFeatures('stores', { upsert: [feature('a')] }).catch((e: unknown) => e);

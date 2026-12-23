@@ -111,8 +111,10 @@ unwrapped). `delete` methods resolve to `undefined`.
 | `datasets.export(name)` | `GET /v1/datasets/{name}/export` |
 
 Hosted datasets: features are GeoJSON with your own `id`; their tiles, from tilesets made in the dashboard, follow every
-write. `datasets.import` sends the file (a string, `Blob`, `ArrayBuffer` or `Uint8Array`) as it is, waits up to 2 minutes
-per attempt and is never retried automatically.
+write. `datasets.import` sends the file (a string, `Blob`, `ArrayBuffer` or `Uint8Array`) as it is, and it and `export` wait
+at least 2 minutes per attempt. Imports, `datasets.create` and `addColumn` are retried only after 429 `rate_limited`,
+which the API sends before doing anything: after a timeout or a 5xx the first attempt may have worked. Ids and names of
+`.` or `..` are refused in URL paths (URLs would resolve them); `deleteFeature` deletes such an id in a batch instead.
 
 ```ts
 await mapsocket.datasets.writeFeatures('stores', {
@@ -133,7 +135,7 @@ error code, e.g. `invalid_request`, `invalid_key`, `plan_limit`, `secret_key_req
 
 The client retries automatically, up to `maxRetries` (3) times with exponential backoff and jitter, only on
 429 `rate_limited` (waiting the `Retry-After` the API sent), 502, 503, 504, network errors and timeouts. Other 4xx
-errors, including 429 `monthly_quota_exceeded`, are never retried, and neither are dataset imports.
+errors, including 429 `monthly_quota_exceeded`, are never retried.
 
 ## Webhook quick start
 
