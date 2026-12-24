@@ -134,7 +134,7 @@ returns 400, and the connecting IP is used); without it, those signals are skipp
 MapSocket keeps only facts derived from the IP (returned as `fraud.network`), never the address.
 
 Pass the device's IANA time zone as `timeZone` (e.g. `Europe/Lisbon`, at most 64 characters) to `track` and
-`fraud.check` for the time-zone signal (`fraud_timezone_mismatch`, arriving with an API update), which compares it
+`fraud.check` for the time-zone signal (`fraud_timezone_mismatch`), which compares it
 with the zone at the coordinate. A name the API doesn't know is ignored (no signal); one over 64 characters is
 refused with 400 `invalid_input`. The browser tracker sends it for you.
 
