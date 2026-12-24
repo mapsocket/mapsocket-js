@@ -222,7 +222,8 @@ export interface TrackInput {
   webdriver?: boolean;
   /**
    * The end user's IP address (IPv4 or IPv6), for the network fraud signals. Secret key only: send it from your
-   * server, where the connecting IP is your own. Calls made with a publishable key use the connecting IP instead.
+   * server, where the connecting IP is your own. With a publishable key the API refuses it (400); those calls use
+   * the connecting IP.
    * MapSocket keeps only facts derived from it (network kind, ASN, country), never the address.
    */
   ip?: string;
