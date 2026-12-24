@@ -120,6 +120,22 @@ export interface GeoEvent {
 
 /* ------------------------------------------------------------------ users */
 
+/**
+ * What the network fraud signals learned about the end user's IP. The address itself is never stored or returned.
+ * `null` when the signals didn't run: the project hasn't turned them on, the plan doesn't include them, there was
+ * no usable IP, or the address is private or reserved.
+ */
+export interface FraudNetwork {
+  /** The IP's country (ISO 3166-1 alpha-2), if known. */
+  country: string | null;
+  /** The IP's autonomous system number, if known. */
+  asn: number | null;
+  /** The organisation the AS belongs to, if known. */
+  asnOrg: string | null;
+  /** Network kinds the IP falls in, e.g. `tor` or `datacenter`. */
+  kinds: string[];
+}
+
 /** A user's fraud state as of their last fix. */
 export interface FraudState {
   /** Every check passed (or the user is bypassed), and the user isn't blocked. */
@@ -140,6 +156,8 @@ export interface FraudState {
   level?: FraudLevel;
   /** What fired on the last fix. */
   signals?: FraudSignal[];
+  /** What the network signals learned about the last fix's IP, or `null`. */
+  network?: FraudNetwork | null;
   lastMockedAt: string | null;
   lastJumpedAt: string | null;
   lastInaccurateAt: string | null;
@@ -777,6 +795,8 @@ export interface FraudCheck {
   wouldSuppressEvents: boolean;
   /** A fraud rule would block the user with this fix. */
   wouldBlock: boolean;
+  /** What the network signals learned about the IP, or `null`. */
+  network?: FraudNetwork | null;
   [key: string]: unknown;
 }
 

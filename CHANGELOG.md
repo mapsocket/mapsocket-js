@@ -7,6 +7,8 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
 
 ### Added
 
+- `FraudState.network` and `FraudCheck.network` (type `FraudNetwork`): the IP's country, ASN, AS organisation and
+  network kinds, or `null` when the network signals didn't run. The address itself is never returned.
 - Track and `fraud.check` input `ip`: the end user's IP for the network fraud signals, sent from your server with a
   secret key.
 - `FRAUD_SIGNAL_CODES` gains the network codes `fraud_ip_tor`, `fraud_ip_datacenter`, `fraud_ip_vpn`,
