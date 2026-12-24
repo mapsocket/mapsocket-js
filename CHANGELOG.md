@@ -3,6 +3,22 @@
 All notable changes to `@mapsocket/sdk` are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [0.2.0] - Unreleased
+
+### Added
+
+- `datasets` resource for hosted datasets: create, read, rename and delete datasets; add and drop columns; read
+  features by id or in pages (`listFeatures`, and `features()` to iterate every page); `putFeature`, `deleteFeature`
+  and `writeFeatures` (up to 1000 upserts and deletes in one transaction); file imports with `import`, `getImport` and
+  `listImports`; and `export` as one GeoJSON FeatureCollection.
+- Types: `Dataset`, `DatasetColumn`, `Feature`, `FeatureInput`, `FeaturePage`, `WriteFeaturesResult`,
+  `DatasetImport` and their inputs.
+
+### Fixed
+
+- A path segment of `.` or `..` (a geofence tag, a feature id…) is refused with `invalid_request`. URLs resolve these,
+  escaped or not, so the request used to reach a different endpoint.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

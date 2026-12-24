@@ -690,3 +690,136 @@ export interface WebhookEvent {
   user: TrackedUser | null;
   [key: string]: unknown;
 }
+
+/* ------------------------------------------------------------------ hosted datasets */
+
+export type DatasetColumnType = 'text' | 'integer' | 'number' | 'boolean' | 'timestamp';
+export type DatasetGeometryType = 'Point' | 'LineString' | 'Polygon';
+
+export interface DatasetColumn {
+  name: string;
+  type: DatasetColumnType;
+}
+
+export interface Dataset {
+  id: string;
+  name: string;
+  description: string | null;
+  /** `null`: mixed geometry. Polygon datasets take MultiPolygons too, and so on. */
+  geometryType: DatasetGeometryType | null;
+  columns: DatasetColumn[];
+  featureCount: number;
+  /** Measured every 15 minutes. */
+  sizeBytes: number;
+  /** `[west, south, east, north]`, measured every 15 minutes; `null` while empty or not measured yet. */
+  bounds: [number, number, number, number] | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateDatasetInput {
+  /** Lowercase letters, digits and `_`, starting with a letter or `_`, at most 63. Also the tile layer's name. */
+  name: string;
+  /** Leave out for mixed geometry. */
+  geometryType?: DatasetGeometryType;
+  description?: string;
+  /** Up to 50. Names can't start with `_`; `id`, `external_id`, `geom` and `updated_at` are reserved. */
+  columns?: DatasetColumn[];
+}
+
+export interface UpdateDatasetInput {
+  /** Refused with 409 `dataset_in_use` while a tileset uses the dataset. */
+  name?: string;
+  description?: string | null;
+}
+
+/** Your id for a feature, unique in its dataset: a string of 1–128 characters (not `.` or `..`), or an integer. */
+export type FeatureId = string | number;
+
+/** Any GeoJSON geometry in WGS84, `[longitude, latitude]` order. */
+export interface FeatureGeometry {
+  type: string;
+  coordinates: unknown[];
+}
+
+export interface Feature<P = Record<string, unknown>> {
+  type: 'Feature';
+  id: FeatureId;
+  geometry: FeatureGeometry;
+  /** One value per column; columns it leaves out are `null`. */
+  properties: P | null;
+}
+
+export interface FeatureInput<P = Record<string, unknown>> {
+  type?: 'Feature';
+  id: FeatureId;
+  geometry: FeatureGeometry;
+  properties?: P | null;
+}
+
+export interface FeaturePage<P = Record<string, unknown>> {
+  type: 'FeatureCollection';
+  features: Feature<P>[];
+  /** Pass as `cursor` for the next page; `null` on the last one. */
+  nextCursor: string | null;
+}
+
+export interface ListFeaturesParams {
+  /** `[west, south, east, north]`: features whose bounding box overlaps it. */
+  bbox?: [number, number, number, number];
+  /** 1–1000, default 100. */
+  limit?: number;
+  cursor?: string;
+}
+
+export interface WriteFeaturesInput<P = Record<string, unknown>> {
+  /** Added, or replacing the feature with the same id. */
+  upsert?: FeatureInput<P>[];
+  /** Ids that aren't in the dataset are skipped. */
+  delete?: FeatureId[];
+}
+
+export interface WriteFeaturesResult {
+  inserted: number;
+  updated: number;
+  deleted: number;
+}
+
+export type DatasetImportMode = 'append' | 'upsert' | 'replace';
+
+export interface ImportDatasetOptions {
+  /** The file's name; its extension says what it is (`.geojson`, `.csv`, `.gpkg`, `.zip`, `.kml`, `.kmz`, `.fgb`, `.gml`, `.gpx`). */
+  filename: string;
+  /** Default `upsert` with `idProperty`, `append` without. */
+  mode?: DatasetImportMode;
+  /** The field holding each feature's id. Required for `upsert`; without it every feature gets a new UUID. */
+  idProperty?: string;
+  /** Which layer of a file that has several, such as a GeoPackage. */
+  layer?: string;
+  /** Add a column for each field the dataset doesn't have yet. Default `false`. */
+  autoColumns?: boolean;
+  /** Per attempt, for the upload. Default the client's timeout or 120000, whichever is longer. */
+  timeoutMs?: number;
+}
+
+export interface DatasetImport {
+  id: string;
+  dataset: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  mode: DatasetImportMode;
+  filename: string;
+  /** GDAL's reason when it failed. */
+  message: string | null;
+  rowsIn: number | null;
+  rowsWritten: number | null;
+  result: {
+    rowsIn: number;
+    inserted: number;
+    updated: number;
+    deleted: number;
+    skipped: number;
+    columnsAdded: string[];
+  } | null;
+  createdAt: string;
+  finishedAt: string | null;
+}

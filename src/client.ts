@@ -3,6 +3,19 @@ import { formatLatLng, HttpClient, isBrowser, seg, type FetchLike } from './http
 import * as shared from './shared.js';
 import type {
   Beacon,
+  CreateDatasetInput,
+  Dataset,
+  DatasetColumn,
+  DatasetImport,
+  Feature,
+  FeatureId,
+  FeatureInput,
+  FeaturePage,
+  ImportDatasetOptions,
+  ListFeaturesParams,
+  UpdateDatasetInput,
+  WriteFeaturesInput,
+  WriteFeaturesResult,
   CheckPointsInput,
   ContextResponse,
   CreateBeaconInput,
@@ -298,6 +311,144 @@ export class Fraud extends Resource {
   }
 }
 
+/** Uploads and exports wait at least this long per attempt (or the client's timeout, if it's longer). */
+const LONG_TIMEOUT_MS = 120_000;
+
+/** Hosted datasets: your features stored by MapSocket, served as live tiles by tilesets made in the dashboard (secret key). */
+export class Datasets extends Resource {
+  /** `GET /v1/datasets`. */
+  async list(): Promise<Dataset[]> {
+    const res = await this.http.request<{ datasets?: Dataset[] }>('GET', '/v1/datasets');
+    return res?.datasets ?? [];
+  }
+
+  /** `POST /v1/datasets`: an empty dataset. */
+  async create(input: CreateDatasetInput): Promise<Dataset> {
+    const res = await this.http.request<{ dataset: Dataset }>('POST', '/v1/datasets', { body: input, idempotent: false });
+    return res.dataset;
+  }
+
+  /** `GET /v1/datasets/{name}`. */
+  async get(name: string): Promise<Dataset> {
+    const res = await this.http.request<{ dataset: Dataset }>('GET', `/v1/datasets/${seg(name)}`);
+    return res.dataset;
+  }
+
+  /** `PATCH /v1/datasets/{name}`: rename it or change its description. */
+  async update(name: string, input: UpdateDatasetInput): Promise<Dataset> {
+    const res = await this.http.request<{ dataset: Dataset }>('PATCH', `/v1/datasets/${seg(name)}`, { body: input });
+    return res.dataset;
+  }
+
+  /** `DELETE /v1/datasets/{name}`: the dataset and every feature in it. */
+  async delete(name: string): Promise<void> {
+    await this.http.request<void>('DELETE', `/v1/datasets/${seg(name)}`);
+  }
+
+  /** `POST /v1/datasets/{name}/columns`: `null` on every feature so far. */
+  async addColumn(name: string, column: DatasetColumn): Promise<Dataset> {
+    const res = await this.http.request<{ dataset: Dataset }>('POST', `/v1/datasets/${seg(name)}/columns`, {
+      body: column,
+      idempotent: false,
+    });
+    return res.dataset;
+  }
+
+  /** `DELETE /v1/datasets/{name}/columns/{column}`: the column and its values. */
+  async dropColumn(name: string, column: string): Promise<Dataset> {
+    const res = await this.http.request<{ dataset: Dataset }>('DELETE', `/v1/datasets/${seg(name)}/columns/${seg(column)}`);
+    return res.dataset;
+  }
+
+  /** `GET /v1/datasets/{name}/features`: one page, in the order features were added. */
+  async listFeatures<P = Record<string, unknown>>(name: string, params: ListFeaturesParams = {}): Promise<FeaturePage<P>> {
+    return this.http.request<FeaturePage<P>>('GET', `/v1/datasets/${seg(name)}/features`, {
+      query: { bbox: params.bbox, limit: params.limit, cursor: params.cursor },
+    });
+  }
+
+  /** Every feature (in a bbox), page after page: `for await (const f of mapsocket.datasets.features('stores')) …`. */
+  async *features<P = Record<string, unknown>>(
+    name: string,
+    params: Omit<ListFeaturesParams, 'cursor'> = {},
+  ): AsyncGenerator<Feature<P>, void, undefined> {
+    let cursor: string | undefined;
+    do {
+      const page = await this.listFeatures<P>(name, { ...params, cursor });
+      yield* page.features ?? [];
+      const next = page.nextCursor ?? undefined;
+      if (next !== undefined && next === cursor) {
+        throw new MapSocketError(0, 'invalid_response', `The features of "${name}" returned the same page twice`);
+      }
+      cursor = next;
+    } while (cursor);
+  }
+
+  /** `GET /v1/datasets/{name}/features/{id}`. */
+  async getFeature<P = Record<string, unknown>>(name: string, id: FeatureId): Promise<Feature<P>> {
+    return this.http.request<Feature<P>>('GET', `/v1/datasets/${seg(name)}/features/${seg(String(id))}`);
+  }
+
+  /** `PUT /v1/datasets/{name}/features/{id}`: create or replace one feature. */
+  async putFeature<P = Record<string, unknown>>(name: string, id: FeatureId, feature: Omit<FeatureInput<P>, 'id'>): Promise<Feature<P>> {
+    return this.http.request<Feature<P>>('PUT', `/v1/datasets/${seg(name)}/features/${seg(String(id))}`, {
+      body: { type: 'Feature', ...feature },
+    });
+  }
+
+  /** `DELETE /v1/datasets/{name}/features/{id}`. An id of `.` or `..` can't go in a URL, so it's deleted in a batch. */
+  async deleteFeature(name: string, id: FeatureId): Promise<void> {
+    if (id === '.' || id === '..') {
+      await this.writeFeatures(name, { delete: [id] });
+      return;
+    }
+    await this.http.request<void>('DELETE', `/v1/datasets/${seg(name)}/features/${seg(String(id))}`);
+  }
+
+  /** `POST /v1/datasets/{name}/features`: up to 1000 upserts and deletes, in one transaction. */
+  async writeFeatures<P = Record<string, unknown>>(name: string, input: WriteFeaturesInput<P>): Promise<WriteFeaturesResult> {
+    const upsert = input.upsert?.map((f) => ({ type: 'Feature' as const, ...f }));
+    return this.http.request<WriteFeaturesResult>('POST', `/v1/datasets/${seg(name)}/features`, {
+      body: { upsert, delete: input.delete },
+    });
+  }
+
+  /**
+   * `POST /v1/datasets/{name}/import`: queue a file, loaded in one transaction. Follow it with `getImport`.
+   * Only retried when the API turned it away unread (429 `rate_limited`): an append import sent twice would load the
+   * file twice.
+   */
+  async import(name: string, file: string | Blob | ArrayBuffer | Uint8Array, options: ImportDatasetOptions): Promise<DatasetImport> {
+    const { timeoutMs = Math.max(this.http.timeoutMs, LONG_TIMEOUT_MS), ...query } = options;
+    const res = await this.http.request<{ import: DatasetImport }>('POST', `/v1/datasets/${seg(name)}/import`, {
+      query: { ...query },
+      rawBody: file,
+      timeoutMs,
+      idempotent: false,
+    });
+    return res.import;
+  }
+
+  /** `GET /v1/datasets/{name}/imports/{id}`. */
+  async getImport(name: string, id: string): Promise<DatasetImport> {
+    const res = await this.http.request<{ import: DatasetImport }>('GET', `/v1/datasets/${seg(name)}/imports/${seg(id)}`);
+    return res.import;
+  }
+
+  /** `GET /v1/datasets/{name}/imports`: the last 50, newest first. */
+  async listImports(name: string): Promise<DatasetImport[]> {
+    const res = await this.http.request<{ imports?: DatasetImport[] }>('GET', `/v1/datasets/${seg(name)}/imports`);
+    return res?.imports ?? [];
+  }
+
+  /** `GET /v1/datasets/{name}/export`: the whole dataset as one FeatureCollection. */
+  async export<P = Record<string, unknown>>(name: string, options: { timeoutMs?: number } = {}): Promise<{ type: 'FeatureCollection'; features: Feature<P>[] }> {
+    return this.http.request('GET', `/v1/datasets/${seg(name)}/export`, {
+      timeoutMs: options.timeoutMs ?? Math.max(this.http.timeoutMs, LONG_TIMEOUT_MS),
+    });
+  }
+}
+
 /**
  * The MapSocket API client for servers (Node 20+, Bun, Deno, edge runtimes).
  *
@@ -314,6 +465,7 @@ export class MapSocket {
   readonly beacons: Beacons;
   readonly places: Places;
   readonly fraud: Fraud;
+  readonly datasets: Datasets;
   /** The key kind this client was made with. */
   readonly keyType: 'secret' | 'publishable';
   private readonly http: HttpClient;
@@ -355,6 +507,7 @@ export class MapSocket {
     this.beacons = new Beacons(this.http);
     this.places = new Places(this.http);
     this.fraud = new Fraud(this.http);
+    this.datasets = new Datasets(this.http);
   }
 
   /** `POST /v1/track`: record a location for a user and get the events it fired. */

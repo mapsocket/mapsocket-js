@@ -102,6 +102,26 @@ unwrapped). `delete` methods resolve to `undefined`.
 | `beacons.list(params?)` / `create(input)` / `get(tag, externalId)` / `upsert(tag, externalId, input)` / `delete(tag, externalId)` | `/v1/beacons…` |
 | `places.list(params?)` / `create(input)` / `delete(id)` | `/v1/places…` |
 | `fraud.block([{ userId, durationMs?, description? }])` / `fraud.unblock([userId])` | `/v1/fraud/block`, `/v1/fraud/unblock` |
+| `datasets.list()` / `create(input)` / `get(name)` / `update(name, input)` / `delete(name)` | `/v1/datasets…` |
+| `datasets.addColumn(name, { name, type })` / `dropColumn(name, column)` | `/v1/datasets/{name}/columns…` |
+| `datasets.listFeatures(name, { bbox?, limit?, cursor? })` / `features(name, { bbox?, limit? })` (async iterator over every page) | `GET /v1/datasets/{name}/features` |
+| `datasets.getFeature(name, id)` / `putFeature(name, id, feature)` / `deleteFeature(name, id)` | `/v1/datasets/{name}/features/{id}` |
+| `datasets.writeFeatures(name, { upsert?, delete? })` (up to 1000, one transaction) | `POST /v1/datasets/{name}/features` |
+| `datasets.import(name, file, { filename, mode?, idProperty?, layer?, autoColumns? })` / `getImport(name, id)` / `listImports(name)` | `/v1/datasets/{name}/import…` |
+| `datasets.export(name)` | `GET /v1/datasets/{name}/export` |
+
+Hosted datasets: features are GeoJSON with your own `id`; their tiles, from tilesets made in the dashboard, follow every
+write. `datasets.import` sends the file (a string, `Blob`, `ArrayBuffer` or `Uint8Array`) as it is, and it and `export` wait
+at least 2 minutes per attempt. Imports, `datasets.create` and `addColumn` are retried only after 429 `rate_limited`,
+which the API sends before doing anything: after a timeout or a 5xx the first attempt may have worked. Ids and names of
+`.` or `..` are refused in URL paths (URLs would resolve them); `deleteFeature` deletes such an id in a batch instead.
+
+```ts
+await mapsocket.datasets.writeFeatures('stores', {
+  upsert: [{ id: 'store-17', geometry: { type: 'Point', coordinates: [2.3522, 48.8566] }, properties: { status: 'open' } }],
+});
+for await (const store of mapsocket.datasets.features('stores', { bbox: [2, 48, 3, 49] })) console.log(store.id);
+```
 
 Dates may be passed as `Date` objects or ISO strings. Array filters (`types`, `tags`, `status`, `chains`,
 `categories`) are sent comma-separated.

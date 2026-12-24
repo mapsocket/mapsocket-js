@@ -20,6 +20,15 @@ export function apiError(status: number, code: string, message = code, headers: 
   return json(status, { error: { code, message } }, headers);
 }
 
+/** JSON bodies parsed; anything else (a file upload) as it was sent. */
+function parseBody(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 /** A fetch that replies from a script, in order (the last reply repeats), and records every call. */
 export function mockFetch(...replies: Reply[]) {
   const calls: Call[] = [];
@@ -29,7 +38,7 @@ export function mockFetch(...replies: Reply[]) {
       url,
       method: init.method ?? 'GET',
       headers: { ...(init.headers as Record<string, string>) },
-      body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
+      body: typeof init.body === 'string' ? parseBody(init.body) : init.body,
     };
     calls.push(call);
     const r = replies[Math.min(i++, replies.length - 1)];
