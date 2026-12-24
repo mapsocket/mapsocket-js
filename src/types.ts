@@ -271,7 +271,8 @@ export interface TrackInput {
   ip?: string;
   /**
    * The device's IANA time zone, e.g. `Europe/Lisbon` (at most 64 characters), for the time-zone fraud signal. The
-   * browser tracker sends it for you. An unknown name is refused (400 `invalid_input`).
+   * browser tracker sends it for you. A name the API doesn't know is ignored (no signal); one over 64 characters is
+   * refused (400 `invalid_input`).
    */
   timeZone?: string;
   /** Up to 50 beacon sightings. */
