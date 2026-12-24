@@ -136,6 +136,28 @@ export interface FraudNetwork {
   kinds: string[];
 }
 
+/** The platform a device attests on. */
+export type FraudDevicePlatform = 'android' | 'ios';
+
+/**
+ * An attestation verdict: `passed` and `failed` are stored for the device; `unknown` (Google or Apple couldn't give
+ * one, or an out-of-order iOS assertion) isn't. Known values autocomplete; unknown future values are still accepted.
+ */
+export type FraudDeviceVerdict = 'passed' | 'failed' | 'unknown' | (string & {});
+
+/**
+ * The device's stored attestation verdict (Play Integrity on Android, App Attest on iOS). `null` when the device has
+ * none: attestation is off for the project, or the device never attested.
+ */
+export interface FraudDevice {
+  platform: FraudDevicePlatform;
+  verdict: FraudDeviceVerdict;
+  /** When the verdict was given. */
+  attestedAt: string;
+  /** When the verdict stops counting (the project's reuse window), or `null` for `unknown`. */
+  expiresAt: string | null;
+}
+
 /** A user's fraud state as of their last fix. */
 export interface FraudState {
   /** Every check passed (or the user is bypassed), and the user isn't blocked. */
@@ -158,6 +180,8 @@ export interface FraudState {
   signals?: FraudSignal[];
   /** What the network signals learned about the last fix's IP, or `null`. */
   network?: FraudNetwork | null;
+  /** The last fix's device and its attestation verdict, or `null`. */
+  device?: FraudDevice | null;
   lastMockedAt: string | null;
   lastJumpedAt: string | null;
   lastInaccurateAt: string | null;
@@ -245,6 +269,12 @@ export interface TrackInput {
    * MapSocket keeps only facts derived from it (network kind, ASN, country), never the address.
    */
   ip?: string;
+  /**
+   * The device's IANA time zone, e.g. `Europe/Lisbon` (at most 64 characters), for the time-zone fraud signal. The
+   * browser tracker sends it for you. A name the API doesn't know is ignored (no signal); one over 64 characters is
+   * refused (400 `invalid_input`).
+   */
+  timeZone?: string;
   /** Up to 50 beacon sightings. */
   beacons?: BeaconSighting[];
   /** When the location was recorded; defaults to now. */
@@ -747,6 +777,10 @@ export const FRAUD_SIGNAL_CODES = [
   'fraud_ip_proxy',
   'fraud_ip_country_mismatch',
   'fraud_ip_far',
+  'fraud_integrity_failed',
+  'fraud_attestation_failed',
+  'fraud_no_attestation',
+  'fraud_timezone_mismatch',
 ] as const;
 
 export type KnownFraudSignalCode = (typeof FRAUD_SIGNAL_CODES)[number];
@@ -797,6 +831,8 @@ export interface FraudCheck {
   wouldBlock: boolean;
   /** What the network signals learned about the IP, or `null`. */
   network?: FraudNetwork | null;
+  /** The device's attestation verdict, or `null`. */
+  device?: FraudDevice | null;
   [key: string]: unknown;
 }
 
@@ -813,6 +849,47 @@ export interface FraudUserResult {
   fraud: FraudState;
   /** Their latest signals (up to 50), newest first. */
   signals: FraudSignalRecord[];
+  [key: string]: unknown;
+}
+
+/** `fraud.challenge` input. */
+export interface FraudChallengeInput {
+  platform: FraudDevicePlatform;
+  userId: string;
+  deviceId: string;
+}
+
+/** A single-use nonce for one attestation, bound to the project, user, device and platform. */
+export interface FraudChallenge {
+  /** 43 URL-safe base64 characters. Android: the Play Integrity request's nonce. iOS: the client data. */
+  nonce: string;
+  /** Five minutes after it was issued. */
+  expiresAt: string;
+  [key: string]: unknown;
+}
+
+/**
+ * `fraud.attest` input: the challenge's fields and nonce, plus what the device produced with that nonce.
+ * - Android: `token`, from `IntegrityManager.requestIntegrityToken` (classic request).
+ * - iOS, a key's first time: `keyId` (from `DCAppAttestService.generateKey`) and `attestation` (`attestKey`'s
+ *   object), both base64.
+ * - iOS, later: `keyId` and `assertion` (`generateAssertion`'s object, base64).
+ *
+ * On iOS the clientDataHash is SHA-256 of the nonce's UTF-8 bytes.
+ */
+export interface FraudAttestInput extends FraudChallengeInput {
+  nonce: string;
+  token?: string;
+  keyId?: string;
+  attestation?: string;
+  assertion?: string;
+}
+
+/** The verdict for the device. Only `passed` and `failed` are stored. */
+export interface FraudAttestResult {
+  verdict: FraudDeviceVerdict;
+  /** When the verdict stops counting, or `null` for `unknown`. */
+  expiresAt: string | null;
   [key: string]: unknown;
 }
 

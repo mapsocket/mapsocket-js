@@ -3,6 +3,24 @@
 All notable changes to `@mapsocket/sdk` are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-25
+
+### Added
+
+- `fraud.challenge({ platform, userId, deviceId })` (`POST /v1/fraud/challenge`) and `fraud.attest(input)`
+  (`POST /v1/fraud/attest`): relay device attestation (Play Integrity, App Attest) for your own app through your
+  server, with either key. The mobile SDKs normally do this themselves. New types `FraudChallengeInput`,
+  `FraudChallenge`, `FraudAttestInput` and `FraudAttestResult`.
+- `FraudState.device` and `FraudCheck.device` (type `FraudDevice`): the device's platform, attestation verdict,
+  `attestedAt` and `expiresAt`, or `null`. Types `FraudDevicePlatform` and `FraudDeviceVerdict` (tolerates new values).
+- Track and `fraud.check` input `timeZone`: the device's IANA time zone. The browser tracker sends it from `Intl`.
+- `FRAUD_SIGNAL_CODES` gains `fraud_integrity_failed`, `fraud_attestation_failed`, `fraud_no_attestation` and
+  `fraud_timezone_mismatch`.
+
+### Fixed
+
+- README: the note on `ip` no longer splits the methods table.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
