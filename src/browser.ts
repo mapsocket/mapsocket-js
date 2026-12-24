@@ -230,6 +230,12 @@ function detectOS(): string | undefined {
   return uaPlatform || undefined;
 }
 
+/** `navigator.webdriver` (true when automation drives the browser), or undefined outside a browser. */
+function isWebdriver(): boolean | undefined {
+  const nav = (globalThis as { navigator?: { webdriver?: unknown } }).navigator;
+  return typeof nav?.webdriver === 'boolean' ? nav.webdriver : undefined;
+}
+
 function isForeground(): boolean | undefined {
   const doc = (globalThis as { document?: { visibilityState?: string } }).document;
   return doc?.visibilityState === undefined ? undefined : doc.visibilityState === 'visible';
@@ -607,6 +613,12 @@ export class MapSocketBrowser {
     };
     const foreground = isForeground();
     if (foreground !== undefined) input.foreground = foreground;
+    // Browsers report null (or NaN for the heading while stationary) when they don't know.
+    const { speed, heading } = pos.coords;
+    if (typeof speed === 'number' && Number.isFinite(speed) && speed >= 0) input.speed = speed;
+    if (typeof heading === 'number' && Number.isFinite(heading)) input.course = heading;
+    const webdriver = isWebdriver();
+    if (webdriver !== undefined) input.webdriver = webdriver;
     const os = detectOS();
     if (os) input.deviceOS = os.slice(0, 64);
     const description = this.getDescription();

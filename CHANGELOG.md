@@ -3,6 +3,23 @@
 All notable changes to `@mapsocket/sdk` are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `fraud.check(input)` (`POST /v1/fraud/check`, paid plans): score a fix the way `track` would, without storing it.
+  Returns `{ fraud, country }` with the score, level, signals, `wouldSuppressEvents` and `wouldBlock`.
+- `fraud.getUser(userId)` (`GET /v1/fraud/users/{userId}`): a user's fraud state and latest signals.
+- `fraud.listSignals({ userId?, code?, since?, before?, limit? })` (`GET /v1/fraud/signals`): signal history, newest
+  first.
+- Track inputs `speed` (m/s), `course` (degrees), `emulator`, `rooted` and `webdriver`.
+- `FraudState` gains `score`, `level`, `signals` and `blockDescription`. New types `FraudSignal`,
+  `FraudSignalRecord`, `FraudLevel`, `FraudSignalCode`, `FraudCheckInput`, `FraudCheckResult`, `FraudUserResult`,
+  `ListFraudSignalsParams`, and the `FRAUD_SIGNAL_CODES` list. Levels and codes tolerate new values.
+- Event types `user.failed_fraud_check` and `user.blocked`.
+- `@mapsocket/sdk/browser` sends `webdriver` from `navigator.webdriver`, and `speed` and `course` from the fix when
+  the browser reports them.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

@@ -102,6 +102,9 @@ unwrapped). `delete` methods resolve to `undefined`.
 | `beacons.list(params?)` / `create(input)` / `get(tag, externalId)` / `upsert(tag, externalId, input)` / `delete(tag, externalId)` | `/v1/beacons…` |
 | `places.list(params?)` / `create(input)` / `delete(id)` | `/v1/places…` |
 | `fraud.block([{ userId, durationMs?, description? }])` / `fraud.unblock([userId])` | `/v1/fraud/block`, `/v1/fraud/unblock` |
+| `fraud.check(input)` (a fix as `track` takes it, `userId` optional; paid plans) | `POST /v1/fraud/check` |
+| `fraud.getUser(userId)` | `GET /v1/fraud/users/{userId}` |
+| `fraud.listSignals({ userId?, code?, since?, before?, limit? })` | `GET /v1/fraud/signals` |
 | `datasets.list()` / `create(input)` / `get(name)` / `update(name, input)` / `delete(name)` | `/v1/datasets…` |
 | `datasets.addColumn(name, { name, type })` / `dropColumn(name, column)` | `/v1/datasets/{name}/columns…` |
 | `datasets.listFeatures(name, { bbox?, limit?, cursor? })` / `features(name, { bbox?, limit? })` (async iterator over every page) | `GET /v1/datasets/{name}/features` |
@@ -203,7 +206,8 @@ while moving, stops while stationary), `continuous` (about every 30 s, high accu
 
 Behaviour: fixes older than 2 minutes or less accurate than 1000 m are skipped; `stopped: true` is sent when the user
 hasn't moved; `foreground` comes from the page's visibility; `deviceType` is `Web` and `deviceOS` is filled from the
-user agent; `deviceId` is a random id kept in localStorage. Failed track calls (offline, 5xx, rate limited) are kept
+user agent; `speed` and `course` come from the fix when the browser reports them; `webdriver` comes from
+`navigator.webdriver` (it only adds to the fraud score); `deviceId` is a random id kept in localStorage. Failed track calls (offline, 5xx, rate limited) are kept
 in localStorage (at most 50, oldest dropped) and replayed in order with their original `recordedAt` before the next
 send, when the browser comes back online, and on the next `initialize`.
 

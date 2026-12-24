@@ -50,6 +50,8 @@ export const GEO_EVENT_TYPES = [
   'user.arrived_at_trip_destination',
   'user.arrived_at_wrong_trip_destination',
   'user.stopped_trip',
+  'user.failed_fraud_check',
+  'user.blocked',
 ] as const;
 
 export type KnownGeoEventType = (typeof GEO_EVENT_TYPES)[number];
@@ -118,16 +120,26 @@ export interface GeoEvent {
 
 /* ------------------------------------------------------------------ users */
 
+/** A user's fraud state as of their last fix. */
 export interface FraudState {
+  /** Every check passed (or the user is bypassed), and the user isn't blocked. */
   passed: boolean;
   bypassed: boolean;
   blocked: boolean;
   blockedUntil: string | null;
+  /** The note given when the user was blocked. */
+  blockDescription?: string | null;
   mocked: boolean;
   jumped: boolean;
   inaccurate: boolean;
   countryNotAllowed: boolean;
-  failureReasons: string[];
+  failureReasons: FraudSignalCode[];
+  /** Risk score of the last fix: the weights of its signals added up, at most 100. Absent before the first scored fix. */
+  score?: number;
+  /** `low` under 30, `medium` from 30, `high` from 70 (the project can move both lines). */
+  level?: FraudLevel;
+  /** What fired on the last fix. */
+  signals?: FraudSignal[];
   lastMockedAt: string | null;
   lastJumpedAt: string | null;
   lastInaccurateAt: string | null;
@@ -198,6 +210,16 @@ export interface TrackInput {
   deviceModel?: string;
   /** The device reports a mock location provider. */
   mocked?: boolean;
+  /** Speed reported by the device, in m/s. Omit when unknown. */
+  speed?: number;
+  /** Direction of travel reported by the device, in degrees from true north. Omit when unknown. */
+  course?: number;
+  /** The app runs on an emulator or simulator. */
+  emulator?: boolean;
+  /** The device is rooted or jailbroken (best effort). */
+  rooted?: boolean;
+  /** The browser is driven by automation (`navigator.webdriver`). */
+  webdriver?: boolean;
   /** Up to 50 beacon sightings. */
   beacons?: BeaconSighting[];
   /** When the location was recorded; defaults to now. */
@@ -674,6 +696,102 @@ export interface FraudBlockResult {
 export interface FraudUnblockResult {
   /** How many users were unblocked. */
   unblocked: number;
+}
+
+/** Fraud signal codes MapSocket sends today. */
+export const FRAUD_SIGNAL_CODES = [
+  'fraud_jumped_single_device',
+  'fraud_jumped_multiple_devices',
+  'fraud_mocked_from_mock_provider',
+  'fraud_inaccurate_exceeded_accuracy_threshold',
+  'country_not_allowed',
+  'user_blocked',
+  'fraud_teleport_pattern',
+  'fraud_speed_mismatch',
+  'fraud_too_regular',
+  'fraud_static_precision',
+  'fraud_clock_skew',
+  'fraud_shared_device',
+  'fraud_crowded_spot',
+  'fraud_emulator',
+  'fraud_rooted',
+  'fraud_automation',
+] as const;
+
+export type KnownFraudSignalCode = (typeof FRAUD_SIGNAL_CODES)[number];
+/** A fraud signal code. Known values autocomplete; unknown future values are still accepted. */
+export type FraudSignalCode = KnownFraudSignalCode | (string & {});
+
+/** A risk level. Known values autocomplete; unknown future values are still accepted. */
+export type FraudLevel = 'low' | 'medium' | 'high' | (string & {});
+
+/** A signal that fired on a fix. */
+export interface FraudSignal {
+  code: FraudSignalCode;
+  /** What it added to the score. */
+  weight: number;
+  /** What the check saw, e.g. `{ speedKmh: 4200 }`. */
+  data: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** A signal kept in the user's history (`fraud.listSignals`, `fraud.getUser`). */
+export interface FraudSignalRecord extends FraudSignal {
+  /** Pass as `before` to get the next (older) page. */
+  id: string;
+  userId: string;
+  deviceId: string | null;
+  createdAt: string;
+}
+
+/** `fraud.check` input: a fix as `track` takes it. Without `userId` only the fix itself is scored. */
+export type FraudCheckInput = Omit<TrackInput, 'userId'> & { userId?: string };
+
+/** How a fix would score. Nothing is stored and the user doesn't change. */
+export interface FraudCheck {
+  passed: boolean;
+  score: number;
+  level: FraudLevel;
+  signals: FraudSignal[];
+  failureReasons: FraudSignalCode[];
+  blocked: boolean;
+  bypassed: boolean;
+  mocked: boolean;
+  jumped: boolean;
+  inaccurate: boolean;
+  countryNotAllowed: boolean;
+  /** A fraud rule would make this fix location-only (no geofence, place, region or beacon events). */
+  wouldSuppressEvents: boolean;
+  /** A fraud rule would block the user with this fix. */
+  wouldBlock: boolean;
+  [key: string]: unknown;
+}
+
+export interface FraudCheckResult {
+  fraud: FraudCheck;
+  /** The country at the fix, if any. */
+  country: RegionRef | null;
+  [key: string]: unknown;
+}
+
+export interface FraudUserResult {
+  userId: string;
+  /** The user's current fraud state. */
+  fraud: FraudState;
+  /** Their latest signals (up to 50), newest first. */
+  signals: FraudSignalRecord[];
+  [key: string]: unknown;
+}
+
+export interface ListFraudSignalsParams {
+  userId?: string;
+  code?: FraudSignalCode;
+  /** Only signals from then on. */
+  since?: DateInput;
+  /** A signal id from the previous page: only older signals. */
+  before?: string;
+  /** 1–100, default 50. */
+  limit?: number;
 }
 
 /* ------------------------------------------------------------------ webhooks */
