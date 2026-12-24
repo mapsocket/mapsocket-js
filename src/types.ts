@@ -120,6 +120,22 @@ export interface GeoEvent {
 
 /* ------------------------------------------------------------------ users */
 
+/**
+ * What the network fraud signals learned about the end user's IP. The address itself is never stored or returned.
+ * `null` when the signals didn't run: the project hasn't turned them on, the plan doesn't include them, there was
+ * no usable IP, or the address is private or reserved.
+ */
+export interface FraudNetwork {
+  /** The IP's country (ISO 3166-1 alpha-2), if known. */
+  country: string | null;
+  /** The IP's autonomous system number, if known. */
+  asn: number | null;
+  /** The organisation the AS belongs to, if known. */
+  asnOrg: string | null;
+  /** Network kinds the IP falls in, e.g. `tor` or `datacenter`. */
+  kinds: string[];
+}
+
 /** A user's fraud state as of their last fix. */
 export interface FraudState {
   /** Every check passed (or the user is bypassed), and the user isn't blocked. */
@@ -140,6 +156,8 @@ export interface FraudState {
   level?: FraudLevel;
   /** What fired on the last fix. */
   signals?: FraudSignal[];
+  /** What the network signals learned about the last fix's IP, or `null`. */
+  network?: FraudNetwork | null;
   lastMockedAt: string | null;
   lastJumpedAt: string | null;
   lastInaccurateAt: string | null;
@@ -220,6 +238,13 @@ export interface TrackInput {
   rooted?: boolean;
   /** The browser is driven by automation (`navigator.webdriver`). */
   webdriver?: boolean;
+  /**
+   * The end user's IP address (IPv4 or IPv6), for the network fraud signals. Secret key only: send it from your
+   * server, where the connecting IP is your own. With a publishable key the API refuses it (400); those calls use
+   * the connecting IP.
+   * MapSocket keeps only facts derived from it (network kind, ASN, country), never the address.
+   */
+  ip?: string;
   /** Up to 50 beacon sightings. */
   beacons?: BeaconSighting[];
   /** When the location was recorded; defaults to now. */
@@ -716,6 +741,12 @@ export const FRAUD_SIGNAL_CODES = [
   'fraud_emulator',
   'fraud_rooted',
   'fraud_automation',
+  'fraud_ip_tor',
+  'fraud_ip_datacenter',
+  'fraud_ip_vpn',
+  'fraud_ip_proxy',
+  'fraud_ip_country_mismatch',
+  'fraud_ip_far',
 ] as const;
 
 export type KnownFraudSignalCode = (typeof FRAUD_SIGNAL_CODES)[number];
@@ -764,6 +795,8 @@ export interface FraudCheck {
   wouldSuppressEvents: boolean;
   /** A fraud rule would block the user with this fix. */
   wouldBlock: boolean;
+  /** What the network signals learned about the IP, or `null`. */
+  network?: FraudNetwork | null;
   [key: string]: unknown;
 }
 
