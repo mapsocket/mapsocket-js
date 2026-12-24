@@ -145,7 +145,8 @@ for the device and returned as `fraud.device` (`{ platform, verdict, attestedAt,
 failed verdict raises `fraud_integrity_failed` or `fraud_attestation_failed`. Both need a paid plan and attestation
 turned on and set up in the project's fraud settings, else 402 `plan_limit`, 409 `attestation_off` or
 `attestation_not_configured`. A nonce is single use and lasts 5 minutes: `attest` answers 400 `invalid_nonce` for a
-used or expired one (including when a retry follows an attempt that got through), and the fix is a new `challenge`.
+used or expired one, and the fix is a new `challenge`. For that reason `attest` isn't retried after an error that may
+have reached the API (a timeout, network error or 5xx), only after 429 `rate_limited`.
 Other errors: 400 `invalid_attestation`, 409 `attestation_key_unknown` and 429 `rate_limited` (10 challenges a minute
 per device).
 
@@ -161,7 +162,8 @@ error code, e.g. `invalid_request`, `invalid_key`, `plan_limit`, `secret_key_req
 
 The client retries automatically, up to `maxRetries` (3) times with exponential backoff and jitter, only on
 429 `rate_limited` (waiting the `Retry-After` the API sent), 502, 503, 504, network errors and timeouts. Other 4xx
-errors, including 429 `monthly_quota_exceeded`, are never retried.
+errors, including 429 `monthly_quota_exceeded`, are never retried. Calls that aren't safe to send twice
+(`fraud.attest`, dataset creates and imports, `addColumn`) are retried only after 429 `rate_limited`.
 
 ## Webhook quick start
 

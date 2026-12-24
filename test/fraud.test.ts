@@ -207,6 +207,29 @@ describe('fraud', () => {
     expect(m.calls[1]!.body).toEqual({ platform: 'ios', userId: 'u1', deviceId: 'd2', nonce, keyId: 'a2V5', attestation: 'YXR0' });
   });
 
+  it('attest is retried after 429 rate_limited but not after an error that may have reached the API', async () => {
+    const retrying = (fetch: ReturnType<typeof mockFetch>['fetch']) =>
+      new MapSocket({ secretKey: 'sk_live_example', fetch, maxRetries: 3 }).fraud;
+    const input = { platform: 'android' as const, userId: 'u1', deviceId: 'd1', nonce: 'n', token: 't' };
+
+    const unavailable = mockFetch(apiError(503, 'unavailable'), apiError(400, 'invalid_nonce'));
+    await expect(retrying(unavailable.fetch).attest(input)).rejects.toMatchObject({ status: 503 });
+    expect(unavailable.calls).toHaveLength(1);
+
+    const offline = mockFetch(new TypeError('fetch failed'), apiError(400, 'invalid_nonce'));
+    await expect(retrying(offline.fetch).attest(input)).rejects.toMatchObject({ code: 'network_error' });
+    expect(offline.calls).toHaveLength(1);
+
+    const limited = mockFetch(apiError(429, 'rate_limited', 'slow down', { 'retry-after': '0' }), json(200, { verdict: 'passed', expiresAt: null }));
+    expect(await retrying(limited.fetch).attest(input)).toMatchObject({ verdict: 'passed' });
+    expect(limited.calls).toHaveLength(2);
+
+    // challenge keeps the usual retries.
+    const challenge = mockFetch(apiError(503, 'unavailable', 'x', { 'retry-after': '0' }), json(200, { nonce: 'n', expiresAt: 'x' }));
+    expect(await retrying(challenge.fetch).challenge(input)).toMatchObject({ nonce: 'n' });
+    expect(challenge.calls).toHaveLength(2);
+  });
+
   it.each([
     [402, 'plan_limit'],
     [409, 'attestation_off'],

@@ -346,10 +346,11 @@ export class Fraud extends Resource {
    * `challenge` nonce and store its verdict, which the integrity signals then use. The mobile SDKs normally do this
    * themselves; call it to relay attestation for your own app. Errors: 409 `attestation_off`,
    * `attestation_not_configured` or `attestation_key_unknown`; 400 `invalid_nonce` (the nonce is used up either
-   * way: get a new one) or `invalid_attestation`.
+   * way: get a new one) or `invalid_attestation`. Retried only after 429 `rate_limited`: the nonce is single use, so
+   * a retry after a timeout or 5xx that reached the API would only get `invalid_nonce` in place of the verdict.
    */
   async attest(input: FraudAttestInput): Promise<FraudAttestResult> {
-    return this.http.request<FraudAttestResult>('POST', '/v1/fraud/attest', { body: input });
+    return this.http.request<FraudAttestResult>('POST', '/v1/fraud/attest', { body: input, idempotent: false });
   }
 
   /** `POST /v1/fraud/block`: 1–500 users. */
