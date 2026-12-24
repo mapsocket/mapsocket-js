@@ -108,7 +108,8 @@ unwrapped). `delete` methods resolve to `undefined`.
 
 From your server, pass the end user's IP as `ip` to `track` and `fraud.check` so the network signals (Tor,
 datacenter, IP country) run on their address rather than your server's. Only secret-key calls can send it (with a publishable key the API
-returns 400, and the connecting IP is used); without it, those signals are skipped. MapSocket keeps only facts derived from the IP, never the address.
+returns 400, and the connecting IP is used); without it, those signals are skipped. They run on paid plans once the project turns on network signals in its fraud settings.
+MapSocket keeps only facts derived from the IP (returned as `fraud.network`), never the address.
 | `datasets.list()` / `create(input)` / `get(name)` / `update(name, input)` / `delete(name)` | `/v1/datasets…` |
 | `datasets.addColumn(name, { name, type })` / `dropColumn(name, column)` | `/v1/datasets/{name}/columns…` |
 | `datasets.listFeatures(name, { bbox?, limit?, cursor? })` / `features(name, { bbox?, limit? })` (async iterator over every page) | `GET /v1/datasets/{name}/features` |
