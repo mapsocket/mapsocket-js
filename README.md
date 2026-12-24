@@ -105,6 +105,10 @@ unwrapped). `delete` methods resolve to `undefined`.
 | `fraud.check(input)` (a fix as `track` takes it, `userId` optional; paid plans) | `POST /v1/fraud/check` |
 | `fraud.getUser(userId)` | `GET /v1/fraud/users/{userId}` |
 | `fraud.listSignals({ userId?, code?, since?, before?, limit? })` | `GET /v1/fraud/signals` |
+
+From your server, pass the end user's IP as `ip` to `track` and `fraud.check` so the network signals (Tor,
+datacenter, IP country) run on their address rather than your server's. Only secret-key calls use it; without it,
+those signals are skipped. MapSocket keeps only facts derived from the IP, never the address.
 | `datasets.list()` / `create(input)` / `get(name)` / `update(name, input)` / `delete(name)` | `/v1/datasets…` |
 | `datasets.addColumn(name, { name, type })` / `dropColumn(name, column)` | `/v1/datasets/{name}/columns…` |
 | `datasets.listFeatures(name, { bbox?, limit?, cursor? })` / `features(name, { bbox?, limit? })` (async iterator over every page) | `GET /v1/datasets/{name}/features` |

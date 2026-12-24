@@ -48,6 +48,7 @@ describe('fraud', () => {
       emulator: false,
       rooted: false,
       webdriver: true,
+      ip: '203.0.113.7',
       recordedAt: new Date(0),
     });
     expect(res).toEqual(result);
@@ -62,6 +63,7 @@ describe('fraud', () => {
       emulator: false,
       rooted: false,
       webdriver: true,
+      ip: '203.0.113.7',
       recordedAt: '1970-01-01T00:00:00.000Z',
     });
   });
@@ -148,7 +150,9 @@ describe('fraud', () => {
   it('knows the new event types and every signal code', () => {
     expect(GEO_EVENT_TYPES).toContain('user.failed_fraud_check');
     expect(GEO_EVENT_TYPES).toContain('user.blocked');
-    expect(FRAUD_SIGNAL_CODES).toHaveLength(16);
+    expect(FRAUD_SIGNAL_CODES).toHaveLength(22);
     expect(FRAUD_SIGNAL_CODES).toContain('fraud_automation');
+    expect(FRAUD_SIGNAL_CODES).toContain('fraud_ip_tor');
+    expect(FRAUD_SIGNAL_CODES).toContain('fraud_ip_country_mismatch');
   });
 });

@@ -3,6 +3,15 @@
 All notable changes to `@mapsocket/sdk` are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Track and `fraud.check` input `ip`: the end user's IP for the network fraud signals, sent from your server with a
+  secret key.
+- `FRAUD_SIGNAL_CODES` gains the network codes `fraud_ip_tor`, `fraud_ip_datacenter`, `fraud_ip_vpn`,
+  `fraud_ip_proxy`, `fraud_ip_country_mismatch` and `fraud_ip_far`.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

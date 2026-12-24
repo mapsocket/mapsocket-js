@@ -220,6 +220,12 @@ export interface TrackInput {
   rooted?: boolean;
   /** The browser is driven by automation (`navigator.webdriver`). */
   webdriver?: boolean;
+  /**
+   * The end user's IP address (IPv4 or IPv6), for the network fraud signals. Secret key only: send it from your
+   * server, where the connecting IP is your own. Calls made with a publishable key use the connecting IP instead.
+   * MapSocket keeps only facts derived from it (network kind, ASN, country), never the address.
+   */
+  ip?: string;
   /** Up to 50 beacon sightings. */
   beacons?: BeaconSighting[];
   /** When the location was recorded; defaults to now. */
@@ -716,6 +722,12 @@ export const FRAUD_SIGNAL_CODES = [
   'fraud_emulator',
   'fraud_rooted',
   'fraud_automation',
+  'fraud_ip_tor',
+  'fraud_ip_datacenter',
+  'fraud_ip_vpn',
+  'fraud_ip_proxy',
+  'fraud_ip_country_mismatch',
+  'fraud_ip_far',
 ] as const;
 
 export type KnownFraudSignalCode = (typeof FRAUD_SIGNAL_CODES)[number];
