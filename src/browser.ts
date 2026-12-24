@@ -236,6 +236,20 @@ function isWebdriver(): boolean | undefined {
   return typeof nav?.webdriver === 'boolean' ? nav.webdriver : undefined;
 }
 
+/**
+ * The browser's IANA time zone (`Intl`), or undefined when it doesn't report a usable one. `Etc/Unknown` (what some
+ * engines answer when they can't tell) and names over the API's 64 characters are left out.
+ */
+function detectTimeZone(): string | undefined {
+  try {
+    const tz: unknown = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (typeof tz !== 'string' || tz === '' || tz.length > 64 || tz === 'Etc/Unknown') return undefined;
+    return tz;
+  } catch {
+    return undefined;
+  }
+}
+
 function isForeground(): boolean | undefined {
   const doc = (globalThis as { document?: { visibilityState?: string } }).document;
   return doc?.visibilityState === undefined ? undefined : doc.visibilityState === 'visible';
@@ -621,6 +635,8 @@ export class MapSocketBrowser {
     if (webdriver !== undefined) input.webdriver = webdriver;
     const os = detectOS();
     if (os) input.deviceOS = os.slice(0, 64);
+    const timeZone = detectTimeZone();
+    if (timeZone) input.timeZone = timeZone;
     const description = this.getDescription();
     if (description) input.description = description;
     const metadata = this.getMetadata();

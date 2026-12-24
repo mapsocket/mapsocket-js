@@ -105,11 +105,8 @@ unwrapped). `delete` methods resolve to `undefined`.
 | `fraud.check(input)` (a fix as `track` takes it, `userId` optional; paid plans) | `POST /v1/fraud/check` |
 | `fraud.getUser(userId)` | `GET /v1/fraud/users/{userId}` |
 | `fraud.listSignals({ userId?, code?, since?, before?, limit? })` | `GET /v1/fraud/signals` |
-
-From your server, pass the end user's IP as `ip` to `track` and `fraud.check` so the network signals (Tor,
-datacenter, IP country) run on their address rather than your server's. Only secret-key calls can send it (with a publishable key the API
-returns 400, and the connecting IP is used); without it, those signals are skipped. They run on paid plans once the project turns on network signals in its fraud settings.
-MapSocket keeps only facts derived from the IP (returned as `fraud.network`), never the address.
+| `fraud.challenge({ platform, userId, deviceId })` (either key; paid plans) | `POST /v1/fraud/challenge` |
+| `fraud.attest({ platform, userId, deviceId, nonce, token?, keyId?, attestation?, assertion? })` (either key; paid plans) | `POST /v1/fraud/attest` |
 | `datasets.list()` / `create(input)` / `get(name)` / `update(name, input)` / `delete(name)` | `/v1/datasets…` |
 | `datasets.addColumn(name, { name, type })` / `dropColumn(name, column)` | `/v1/datasets/{name}/columns…` |
 | `datasets.listFeatures(name, { bbox?, limit?, cursor? })` / `features(name, { bbox?, limit? })` (async iterator over every page) | `GET /v1/datasets/{name}/features` |
@@ -130,6 +127,27 @@ await mapsocket.datasets.writeFeatures('stores', {
 });
 for await (const store of mapsocket.datasets.features('stores', { bbox: [2, 48, 3, 49] })) console.log(store.id);
 ```
+
+From your server, pass the end user's IP as `ip` to `track` and `fraud.check` so the network signals (Tor,
+datacenter, IP country) run on their address rather than your server's. Only secret-key calls can send it (with a publishable key the API
+returns 400, and the connecting IP is used); without it, those signals are skipped. They run on paid plans once the project turns on network signals in its fraud settings.
+MapSocket keeps only facts derived from the IP (returned as `fraud.network`), never the address.
+
+Pass the device's IANA time zone as `timeZone` (e.g. `Europe/Lisbon`, at most 64 characters) to `track` and
+`fraud.check` for the time-zone signal (`fraud_timezone_mismatch`, arriving with an API update), which compares it
+with the zone at the coordinate. The API refuses an unknown name with 400 `invalid_input`. The browser tracker sends
+it for you.
+
+Device attestation (Play Integrity on Android, App Attest on iOS) normally runs inside the MapSocket mobile SDKs.
+`fraud.challenge` and `fraud.attest` are for relaying it through your server for your own app: get a nonce, have the
+app produce a token (Android) or an attestation or assertion (iOS) with it, and send that back. The verdict is stored
+for the device and returned as `fraud.device` (`{ platform, verdict, attestedAt, expiresAt }`, or `null`), and a
+failed verdict raises `fraud_integrity_failed` or `fraud_attestation_failed`. Both need a paid plan and attestation
+turned on and set up in the project's fraud settings, else 402 `plan_limit`, 409 `attestation_off` or
+`attestation_not_configured`. A nonce is single use and lasts 5 minutes: `attest` answers 400 `invalid_nonce` for a
+used or expired one (including when a retry follows an attempt that got through), and the fix is a new `challenge`.
+Other errors: 400 `invalid_attestation`, 409 `attestation_key_unknown` and 429 `rate_limited` (10 challenges a minute
+per device).
 
 Dates may be passed as `Date` objects or ISO strings. Array filters (`types`, `tags`, `status`, `chains`,
 `categories`) are sent comma-separated.
@@ -212,7 +230,7 @@ while moving, stops while stationary), `continuous` (about every 30 s, high accu
 Behaviour: fixes older than 2 minutes or less accurate than 1000 m are skipped; `stopped: true` is sent when the user
 hasn't moved; `foreground` comes from the page's visibility; `deviceType` is `Web` and `deviceOS` is filled from the
 user agent; `speed` and `course` come from the fix when the browser reports them; `webdriver` comes from
-`navigator.webdriver` (it only adds to the fraud score); `deviceId` is a random id kept in localStorage. Failed track calls (offline, 5xx, rate limited) are kept
+`navigator.webdriver` (it only adds to the fraud score); `timeZone` comes from `Intl` when the browser reports one; `deviceId` is a random id kept in localStorage. Failed track calls (offline, 5xx, rate limited) are kept
 in localStorage (at most 50, oldest dropped) and replayed in order with their original `recordedAt` before the next
 send, when the browser comes back online, and on the next `initialize`.
 

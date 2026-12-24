@@ -24,8 +24,12 @@ import type {
   CreateTripInput,
   ElevationOptions,
   ElevationResponse,
+  FraudAttestInput,
+  FraudAttestResult,
   FraudBlockItem,
   FraudBlockResult,
+  FraudChallenge,
+  FraudChallengeInput,
   FraudCheckInput,
   FraudCheckResult,
   FraudSignalRecord,
@@ -301,7 +305,10 @@ export class Places extends Resource {
   }
 }
 
-/** Fraud checks: score a fix, read a user's fraud state and signals, block or unblock users (secret key). */
+/**
+ * Fraud checks: score a fix, read a user's fraud state and signals, block or unblock users (secret key). Also relays
+ * device attestation (`challenge`, `attest`; either key).
+ */
 export class Fraud extends Resource {
   /**
    * `POST /v1/fraud/check`: score a fix the way `track` would, without storing it or changing the user. With a
@@ -323,6 +330,26 @@ export class Fraud extends Resource {
       query: { ...params },
     });
     return res?.signals ?? [];
+  }
+
+  /**
+   * `POST /v1/fraud/challenge` (paid plans, either key, not an API call): a single-use nonce, valid 5 minutes, for
+   * one attestation by this user's device. The mobile SDKs normally do this themselves; call it to relay
+   * attestation for your own app through your server. At most 10 a minute per device (429 `rate_limited`).
+   */
+  async challenge(input: FraudChallengeInput): Promise<FraudChallenge> {
+    return this.http.request<FraudChallenge>('POST', '/v1/fraud/challenge', { body: input });
+  }
+
+  /**
+   * `POST /v1/fraud/attest` (paid plans, either key, not an API call): check what the device produced with a
+   * `challenge` nonce and store its verdict, which the integrity signals then use. The mobile SDKs normally do this
+   * themselves; call it to relay attestation for your own app. Errors: 409 `attestation_off`,
+   * `attestation_not_configured` or `attestation_key_unknown`; 400 `invalid_nonce` (the nonce is used up either
+   * way: get a new one) or `invalid_attestation`.
+   */
+  async attest(input: FraudAttestInput): Promise<FraudAttestResult> {
+    return this.http.request<FraudAttestResult>('POST', '/v1/fraud/attest', { body: input });
   }
 
   /** `POST /v1/fraud/block`: 1–500 users. */

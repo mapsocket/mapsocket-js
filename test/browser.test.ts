@@ -165,6 +165,34 @@ describe('trackOnce', () => {
     }
   });
 
+  it("sends the browser's time zone when Intl reports a usable one", async () => {
+    const m = mockFetch(okTrack());
+    const t = tracker(m.fetch);
+    t.setUserId('u1');
+    const zone = (timeZone: unknown) =>
+      ({ resolvedOptions: () => ({ timeZone }) }) as unknown as Intl.DateTimeFormat;
+    const spy = vi.spyOn(Intl, 'DateTimeFormat');
+    try {
+      spy.mockImplementation(() => zone('Asia/Karachi'));
+      await t.trackOnce();
+      expect(m.calls[0]!.body).toMatchObject({ timeZone: 'Asia/Karachi' });
+
+      // Left out when the engine can't tell, the name is too long for the API, or Intl throws.
+      for (const bad of [undefined, '', 'Etc/Unknown', 'X'.repeat(65)]) {
+        spy.mockImplementation(() => zone(bad));
+        await t.trackOnce();
+        expect(m.calls.at(-1)!.body).not.toHaveProperty('timeZone');
+      }
+      spy.mockImplementation(() => {
+        throw new RangeError('no Intl');
+      });
+      await t.trackOnce();
+      expect(m.calls.at(-1)!.body).not.toHaveProperty('timeZone');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('persists the userId across instances', () => {
     tracker(mockFetch(okTrack()).fetch).setUserId('u9');
     expect(tracker(mockFetch(okTrack()).fetch).getUserId()).toBe('u9');
