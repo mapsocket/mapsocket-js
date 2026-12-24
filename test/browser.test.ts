@@ -19,7 +19,11 @@ function memoryStorage(): StorageLike & { map: Map<string, string> } {
   };
 }
 
-function position(latitude: number, longitude: number, opts: { accuracy?: number; timestamp?: number; speed?: number | null } = {}) {
+function position(
+  latitude: number,
+  longitude: number,
+  opts: { accuracy?: number; timestamp?: number; speed?: number | null; heading?: number | null } = {},
+) {
   return {
     coords: {
       latitude,
@@ -27,7 +31,7 @@ function position(latitude: number, longitude: number, opts: { accuracy?: number
       accuracy: opts.accuracy ?? 10,
       altitude: null,
       altitudeAccuracy: null,
-      heading: null,
+      heading: opts.heading ?? null,
       speed: opts.speed ?? null,
     },
     timestamp: opts.timestamp ?? Date.now(),
@@ -136,6 +140,29 @@ describe('trackOnce', () => {
     expect(typeof (call.body as TrackInput).deviceId).toBe('string');
     expect(onEvents).toHaveBeenCalledWith(events, res);
     expect(onLocation).toHaveBeenCalledWith(expect.objectContaining({ latitude: 38.71, stopped: true }));
+  });
+
+  it('sends speed, course and navigator.webdriver when the browser knows them', async () => {
+    const m = mockFetch(okTrack());
+    const t = tracker(m.fetch);
+    t.setUserId('u1');
+    vi.stubGlobal('navigator', { webdriver: true });
+    try {
+      geo.setNext(position(38.71, -9.14, { speed: 3.5, heading: 90 }));
+      await t.trackOnce();
+      expect(m.calls[0]!.body).toMatchObject({ speed: 3.5, course: 90, webdriver: true });
+
+      // Unknown values are left out: null speed, NaN heading (stationary), no navigator.webdriver.
+      vi.stubGlobal('navigator', {});
+      geo.setNext(position(38.71, -9.14, { speed: null, heading: Number.NaN }));
+      await t.trackOnce();
+      const body = m.calls[1]!.body as TrackInput;
+      expect(body).not.toHaveProperty('speed');
+      expect(body).not.toHaveProperty('course');
+      expect(body).not.toHaveProperty('webdriver');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('persists the userId across instances', () => {

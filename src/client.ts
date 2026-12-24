@@ -26,7 +26,12 @@ import type {
   ElevationResponse,
   FraudBlockItem,
   FraudBlockResult,
+  FraudCheckInput,
+  FraudCheckResult,
+  FraudSignalRecord,
   FraudUnblockResult,
+  FraudUserResult,
+  ListFraudSignalsParams,
   GeoEvent,
   Geofence,
   GeofenceCheckResult,
@@ -296,8 +301,30 @@ export class Places extends Resource {
   }
 }
 
-/** Block or unblock users from firing events (secret key). */
+/** Fraud checks: score a fix, read a user's fraud state and signals, block or unblock users (secret key). */
 export class Fraud extends Resource {
+  /**
+   * `POST /v1/fraud/check`: score a fix the way `track` would, without storing it or changing the user. With a
+   * `userId`, the user's recent fixes and block state count. Paid plans; counts as an API call.
+   */
+  async check(input: FraudCheckInput): Promise<FraudCheckResult> {
+    return this.http.request<FraudCheckResult>('POST', '/v1/fraud/check', { body: input });
+  }
+
+  /** `GET /v1/fraud/users/{userId}`: the user's current fraud state and their latest signals (up to 50). */
+  async getUser(userId: string): Promise<FraudUserResult> {
+    const res = await this.http.request<FraudUserResult>('GET', `/v1/fraud/users/${seg(userId)}`);
+    return { ...res, signals: res?.signals ?? [] };
+  }
+
+  /** `GET /v1/fraud/signals`: the signals that fired, newest first. Page with `before` (the last signal's id). */
+  async listSignals(params: ListFraudSignalsParams = {}): Promise<FraudSignalRecord[]> {
+    const res = await this.http.request<{ signals?: FraudSignalRecord[] }>('GET', '/v1/fraud/signals', {
+      query: { ...params },
+    });
+    return res?.signals ?? [];
+  }
+
   /** `POST /v1/fraud/block`: 1–500 users. */
   async block(items: FraudBlockItem[]): Promise<FraudBlockResult> {
     return this.http.request<FraudBlockResult>('POST', '/v1/fraud/block', { body: { items } });

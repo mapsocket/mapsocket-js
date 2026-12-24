@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import { FRAUD_SIGNAL_CODES, GEO_EVENT_TYPES, MapSocket, MapSocketError, type FraudCheckResult } from '../src/index.js';
+import { apiError, json, mockFetch } from './helpers.js';
+
+const BASE = 'https://api.mapsocket.com';
+
+function client(fetch: ReturnType<typeof mockFetch>['fetch']) {
+  return new MapSocket({ secretKey: 'sk_live_example', fetch, maxRetries: 0 });
+}
+
+const signal = {
+  id: '0b6f0c4e-6a1d-4c1e-9d0b-2f7e3c1a9b10',
+  userId: 'u 1',
+  deviceId: null,
+  code: 'fraud_teleport_pattern',
+  weight: 50,
+  data: { returnedWithinMeters: 120 },
+  createdAt: '2026-12-20T10:00:00.000Z',
+};
+
+describe('fraud', () => {
+  it('check posts a fix as track takes it, userId optional, and returns the score', async () => {
+    const result: FraudCheckResult = {
+      fraud: {
+        passed: false,
+        score: 85,
+        level: 'high',
+        signals: [{ code: 'fraud_automation', weight: 40, data: {} }],
+        failureReasons: ['fraud_automation'],
+        blocked: false,
+        bypassed: false,
+        mocked: false,
+        jumped: false,
+        inaccurate: false,
+        countryNotAllowed: false,
+        wouldSuppressEvents: false,
+        wouldBlock: true,
+      },
+      country: { type: 'country', code: 'PT', name: 'Portugal', flag: null, allowed: true },
+    };
+    const m = mockFetch(json(200, result));
+    const res = await client(m.fetch).fraud.check({
+      latitude: 38.7,
+      longitude: -9.1,
+      accuracy: 5,
+      speed: 1.4,
+      course: 270,
+      emulator: false,
+      rooted: false,
+      webdriver: true,
+      recordedAt: new Date(0),
+    });
+    expect(res).toEqual(result);
+    expect(m.calls[0]!.method).toBe('POST');
+    expect(m.calls[0]!.url).toBe(`${BASE}/v1/fraud/check`);
+    expect(m.calls[0]!.body).toEqual({
+      latitude: 38.7,
+      longitude: -9.1,
+      accuracy: 5,
+      speed: 1.4,
+      course: 270,
+      emulator: false,
+      rooted: false,
+      webdriver: true,
+      recordedAt: '1970-01-01T00:00:00.000Z',
+    });
+  });
+
+  it('check surfaces the paid-plan refusal as a MapSocketError', async () => {
+    const m = mockFetch(apiError(402, 'plan_limit', 'Fraud rules need a paid plan'));
+    const err = await client(m.fetch)
+      .fraud.check({ userId: 'u1', latitude: 1, longitude: 2 })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(MapSocketError);
+    expect(err).toMatchObject({ status: 402, code: 'plan_limit' });
+  });
+
+  it('getUser escapes the user id and returns state and signals', async () => {
+    const m = mockFetch(
+      json(200, { userId: 'u 1', fraud: { passed: true, score: 0, level: 'low', signals: [] }, signals: [signal] }),
+      json(200, { userId: 'u2', fraud: { passed: true } }),
+    );
+    const fraud = client(m.fetch).fraud;
+    const res = await fraud.getUser('u 1');
+    expect(m.calls[0]!.method).toBe('GET');
+    expect(m.calls[0]!.url).toBe(`${BASE}/v1/fraud/users/u%201`);
+    expect(res.fraud.level).toBe('low');
+    expect(res.signals).toEqual([signal]);
+    expect((await fraud.getUser('a/b')).signals).toEqual([]);
+    expect(m.calls[1]!.url).toBe(`${BASE}/v1/fraud/users/a%2Fb`);
+  });
+
+  it('getUser refuses . and .. without calling the API', async () => {
+    const m = mockFetch(json(200, {}));
+    for (const id of ['.', '..']) {
+      await expect(client(m.fetch).fraud.getUser(id)).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    expect(m.calls).toHaveLength(0);
+  });
+
+  it('listSignals sends the filters and unwraps the list', async () => {
+    const m = mockFetch(json(200, { signals: [signal] }), json(200, {}));
+    const fraud = client(m.fetch).fraud;
+    expect(
+      await fraud.listSignals({
+        userId: 'u 1',
+        code: 'fraud_teleport_pattern',
+        since: new Date('2026-12-01T00:00:00Z'),
+        before: signal.id,
+        limit: 10,
+      }),
+    ).toEqual([signal]);
+    expect(m.calls[0]!.method).toBe('GET');
+    expect(m.calls[0]!.url).toBe(
+      `${BASE}/v1/fraud/signals?userId=u%201&code=fraud_teleport_pattern&since=2026-12-01T00%3A00%3A00.000Z&before=${signal.id}&limit=10`,
+    );
+    expect(await fraud.listSignals()).toEqual([]);
+    expect(m.calls[1]!.url).toBe(`${BASE}/v1/fraud/signals`);
+  });
+
+  it('track sends the device signals and returns score, level and signals on the user', async () => {
+    const fraudState = {
+      passed: true,
+      bypassed: false,
+      blocked: false,
+      blockedUntil: null,
+      mocked: false,
+      jumped: false,
+      inaccurate: false,
+      countryNotAllowed: false,
+      failureReasons: [],
+      score: 30,
+      level: 'medium',
+      signals: [{ code: 'fraud_some_future_signal', weight: 30, data: {} }],
+      lastMockedAt: null,
+      lastJumpedAt: null,
+      lastInaccurateAt: null,
+    };
+    const m = mockFetch(json(200, { user: { userId: 'u1', fraud: fraudState }, events: [{ id: 'e1', type: 'user.failed_fraud_check' }], geofences: [] }));
+    const res = await client(m.fetch).track({ userId: 'u1', latitude: 1, longitude: 2, speed: 0, course: 0, emulator: true, rooted: true, webdriver: false });
+    expect(m.calls[0]!.body).toEqual({ userId: 'u1', latitude: 1, longitude: 2, speed: 0, course: 0, emulator: true, rooted: true, webdriver: false });
+    expect(res.user?.fraud?.score).toBe(30);
+    expect(res.user?.fraud?.level).toBe('medium');
+    expect(res.user?.fraud?.signals?.[0]?.code).toBe('fraud_some_future_signal');
+    expect(res.events[0]!.type).toBe('user.failed_fraud_check');
+  });
+
+  it('knows the new event types and every signal code', () => {
+    expect(GEO_EVENT_TYPES).toContain('user.failed_fraud_check');
+    expect(GEO_EVENT_TYPES).toContain('user.blocked');
+    expect(FRAUD_SIGNAL_CODES).toHaveLength(16);
+    expect(FRAUD_SIGNAL_CODES).toContain('fraud_automation');
+  });
+});
