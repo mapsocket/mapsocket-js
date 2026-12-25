@@ -458,7 +458,8 @@ export class MapSocketBrowser {
 
   /**
    * `POST /v1/trips` for the current user (or `userId` if given), to one destination. Trips with stops, and a trip's
-   * `externalProjectId` / `externalTaskId`, need a secret key: start those from your server.
+   * `externalProjectId` / `externalTaskId`, need a secret key: start those from your server. Restarting (reusing the
+   * `externalId` of) such a trip from here is a 403 `secret_key_required` too.
    */
   startTrip(
     input: Omit<CreateTripInput, 'userId' | 'stops' | 'externalProjectId' | 'externalTaskId'> & { userId?: string },

@@ -255,7 +255,8 @@ without `metadata`.
 in your app. Each project + task pair can have one geofence, and one active trip: a pair another geofence has, or
 starting another user's trip for it while one is still active, is a 409 `task_taken` (completed, canceled and expired
 trips don't count). On a trip they're secret key only (a publishable key gets 403 `secret_key_required`, and the
-browser tracker's `startTrip` leaves them out). Geofences and trips have them (`null` when not set); events and users
+browser tracker's `startTrip` leaves them out), and a publishable key can't restart (reuse the `externalId` of) a trip
+linked to a task either. Geofences and trips have them (`null` when not set); events and users
 carry them in `geofence` / `trip` when set. `geofences.list`, `trips.list` and `events.list` filter by them (on
 events, a geofence or a trip with them); `events.list({ tripId })` returns one trip's events (by its MapSocket id).
 In a geofence import they're CSV columns or GeoJSON feature properties.
