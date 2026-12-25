@@ -15,6 +15,8 @@ import * as shared from './shared.js';
 import type {
   ContextResponse,
   CreateTripInput,
+  ElevationProfile,
+  ElevationProfileInput,
   ElevationResponse,
   ElevationUnits,
   GeoEvent,
@@ -449,8 +451,16 @@ export class MapSocketBrowser {
     return shared.getElevation(this.requireInit(), points, { units });
   }
 
-  /** `POST /v1/trips` for the current user (or `userId` if given). */
-  startTrip(input: Omit<CreateTripInput, 'userId'> & { userId?: string }): Promise<TripResult> {
+  /** `POST /v1/elevation/profile`: an elevation profile along a GeoJSON LineString or an encoded polyline. */
+  getElevationProfile(input: ElevationProfileInput): Promise<ElevationProfile> {
+    return shared.getElevationProfile(this.requireInit(), input);
+  }
+
+  /**
+   * `POST /v1/trips` for the current user (or `userId` if given), to one destination. Trips with stops need a
+   * secret key: start them from your server.
+   */
+  startTrip(input: Omit<CreateTripInput, 'userId' | 'stops'> & { userId?: string }): Promise<TripResult> {
     const http = this.requireInit();
     const userId = input.userId ?? this.requireUserId();
     return shared.createTrip(http, { ...input, userId });

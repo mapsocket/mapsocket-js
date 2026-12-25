@@ -49,6 +49,8 @@ export const GEO_EVENT_TYPES = [
   'user.approaching_trip_destination',
   'user.arrived_at_trip_destination',
   'user.arrived_at_wrong_trip_destination',
+  'user.approaching_trip_stop',
+  'user.arrived_at_trip_stop',
   'user.stopped_trip',
   'user.failed_fraud_check',
   'user.blocked',
@@ -102,7 +104,7 @@ export interface GeoEvent {
   place?: PlaceRef | null;
   region?: RegionRef | null;
   beacon?: Record<string, unknown> | null;
-  trip?: Record<string, unknown> | null;
+  trip?: TripRef | null;
   location?: Point | null;
   accuracy?: number | null;
   /** 3: fully inside allowing for accuracy; 2: inside, the accuracy circle crosses the edge; 1: low confidence. */
@@ -117,11 +119,58 @@ export interface GeoEvent {
   /** When the server received it. */
   actualCreatedAt?: string;
   /**
-   * Extra facts for some types. user.blocked and user.unblocked: what made the change: `source` (`rule`, `api`,
-   * `dashboard` or `expired`), `blockedUntil`, and `rule` (1-based) for rule blocks. `null` for other types.
+   * Extra facts for some types, else `null`:
+   * - `user.blocked` and `user.unblocked` ({@link BlockEventData}): what made the change: `source` (`rule`, `api`,
+   *   `dashboard` or `expired`), `blockedUntil`, and `rule` (1-based) for rule blocks.
+   * - `user.approaching_trip_stop` and `user.arrived_at_trip_stop`, and the `user.updated_trip` a skipped stop sends
+   *   ({@link TripStopEventData}): `stopIndex`, `stopCount` and the `stop`.
    */
   data?: Record<string, unknown> | null;
   [key: string]: unknown;
+}
+
+/** The trip as an event carries it. */
+export interface TripRef {
+  id: string;
+  externalId: string;
+  status: TripStatus | (string & {});
+  mode?: TravelMode;
+  destinationGeofenceTag?: string | null;
+  destinationGeofenceExternalId?: string | null;
+  eta?: TripEta | null;
+  metadata?: Metadata;
+  /** Trips with stops: the current stop's index (from 0), or `null` once every stop is done. */
+  currentStopIndex?: number | null;
+  /** Trips with stops: how many stops it has. */
+  stopCount?: number;
+  [key: string]: unknown;
+}
+
+/** `data` of `user.blocked` and `user.unblocked`. */
+export interface BlockEventData {
+  source: 'rule' | 'api' | 'dashboard' | 'expired' | (string & {});
+  blockedUntil: string | null;
+  /** Rule blocks: the 1-based number of the rule. */
+  rule?: number;
+  [key: string]: unknown;
+}
+
+/**
+ * `data` of `user.approaching_trip_stop` and `user.arrived_at_trip_stop`, and of the `user.updated_trip` a skipped
+ * stop sends. With a publishable key, `stop` has no `metadata`.
+ */
+export interface TripStopEventData {
+  /** From 0. */
+  stopIndex: number;
+  stopCount: number;
+  stop: TripStop;
+  [key: string]: unknown;
+}
+
+/** A trip stop event, with its `data` typed: `if (e.type === 'user.arrived_at_trip_stop') (e as TripStopEvent).data.stop`. */
+export interface TripStopEvent extends GeoEvent {
+  type: 'user.approaching_trip_stop' | 'user.arrived_at_trip_stop' | 'user.updated_trip';
+  data: TripStopEventData;
 }
 
 /* ------------------------------------------------------------------ users */
@@ -380,6 +429,11 @@ export interface Geofence {
   minutes?: number | null;
   /** Isochrones: travel mode. */
   mode?: TravelMode | null;
+  /**
+   * Isochrones: when the polygon was last computed (create, PUT, `refresh`). `null` for circles, polygons and
+   * isochrones saved before it was recorded.
+   */
+  isochroneComputedAt?: string | null;
   dwellThresholdMinutes?: number | null;
   enabled?: boolean;
   userIds?: string[];
@@ -559,6 +613,32 @@ export interface GeofenceCheckResult {
   [key: string]: unknown;
 }
 
+/** `geofences.refreshIsochrones` input. Every field is optional: none means every isochrone, 25 at a time. */
+export interface RefreshIsochronesInput {
+  /** Only isochrones with this tag. */
+  tag?: string;
+  /** A geofence id: start after it (`next` from the previous call). */
+  after?: string;
+  /** Only polygons computed before then, or never recorded. */
+  computedBefore?: DateInput;
+  /** 1–25, default 25. */
+  limit?: number;
+}
+
+/** Why a bulk refresh stopped before its page ran out. */
+export type RefreshIsochronesStop = 'rate_limited' | 'routing_unavailable' | 'time_limit' | (string & {});
+
+export interface RefreshIsochronesResult {
+  refreshed: { id: string; tag: string; externalId: string; isochroneComputedAt: string | null }[];
+  /** These keep their old polygon. */
+  failed: { id: string; tag: string; externalId: string; error: { code: string; message: string } }[];
+  /** Pass as `after` to continue; `null` when done. */
+  next: string | null;
+  /** `null` unless the call stopped early: after 20 s, 3 failures in a row, or an empty rate limit or hourly allowance. */
+  stopped: RefreshIsochronesStop | null;
+  [key: string]: unknown;
+}
+
 /* ------------------------------------------------------------------ context, places, elevation */
 
 export interface ContextResponse {
@@ -620,6 +700,71 @@ export interface ElevationResponse {
   elevations: ElevationPoint[];
 }
 
+/** GeoJSON LineString. Coordinates are `[longitude, latitude]`. */
+export interface LineStringGeometry {
+  type: 'LineString';
+  coordinates: [number, number][];
+}
+
+/** The line: a GeoJSON LineString, or an encoded polyline (Google's encoding). Exactly one. */
+export type ElevationProfileLine =
+  | {
+      /** 2–1000 positions. */
+      line: LineStringGeometry;
+      polyline?: never;
+      precision?: never;
+    }
+  | {
+      /** 2–1000 points, at most 20,000 characters. */
+      polyline: string;
+      /** Decimal places it was encoded with: 5 (default) or 6. */
+      precision?: 5 | 6;
+      line?: never;
+    };
+
+/** How to sample it: `samples` evenly spaced points, or one every `spacing` meters. At most one; default 100 samples. */
+export type ElevationProfileSampling =
+  | {
+      /** 2–100. */
+      samples?: number;
+      spacing?: never;
+    }
+  | {
+      /** Meters between samples (≥ 1), plus one at the end; at most 100 samples that way. */
+      spacing: number;
+      samples?: never;
+    };
+
+/** `elevation.profile` input. */
+export type ElevationProfileInput = ElevationProfileLine &
+  ElevationProfileSampling & {
+    /** `m` (default) or `ft`: elevations, min/max, ascent and descent. Distances are always meters. */
+    units?: ElevationUnits;
+  };
+
+export interface ElevationProfilePoint {
+  latitude: number;
+  longitude: number;
+  /** Meters along the line from its start. */
+  distance: number;
+  /** null where there's no data. */
+  elevation: number | null;
+}
+
+export interface ElevationProfile {
+  units: ElevationUnits;
+  /** Meters. */
+  length: number;
+  /** The four totals skip samples without data, and are `null` when no sample has any. */
+  minElevation: number | null;
+  maxElevation: number | null;
+  /** Rises of 2 m or more between counted samples, added up. */
+  ascent: number | null;
+  descent: number | null;
+  elevations: ElevationProfilePoint[];
+  [key: string]: unknown;
+}
+
 export interface CreatePlaceInput {
   name: string;
   geometry: Geometry;
@@ -639,6 +784,59 @@ export interface ListPlacesParams {
 
 export type TripStatus = 'started' | 'approaching' | 'arrived' | 'completed' | 'canceled' | 'expired';
 
+export interface TripEta {
+  /** Minutes. */
+  duration?: number;
+  /** Meters. */
+  distance?: number;
+  /** `routing` from a routing engine, `estimate` from distance. */
+  source?: 'routing' | 'estimate';
+}
+
+export type TripStopStatus = 'pending' | 'approaching' | 'arrived' | 'skipped';
+
+/** One of a trip's stops. */
+export interface TripStop {
+  /** From 0. */
+  index: number;
+  /** Yours, or `null`. */
+  externalId: string | null;
+  /** Geofence stops; `null` for a point. */
+  geofenceTag: string | null;
+  geofenceExternalId: string | null;
+  /** Where the stop is: the point given, a circle geofence's center, or a point on another geofence. */
+  location: Point;
+  /** Point stops: meters from the point that count as there. `null` for geofence stops. */
+  radius: number | null;
+  /** Secret keys and webhooks only: a publishable key's responses and events leave it out. */
+  metadata?: Metadata;
+  status: TripStopStatus | (string & {});
+  approachingAt: string | null;
+  arrivedAt: string | null;
+  skippedAt: string | null;
+  /** The current stop only: the ETA from the user's last location. */
+  eta: TripEta | null;
+  [key: string]: unknown;
+}
+
+interface TripStopCommonInput {
+  /** Your id for the stop. */
+  externalId?: string;
+  /** Up to 32 keys. Publishable keys never see it. */
+  metadata?: Metadata;
+}
+
+/** A stop: one of the project's geofences, or a point with a radius. */
+export type TripStopInput =
+  | (TripStopCommonInput & { geofenceTag: string; geofenceExternalId: string; location?: never; radius?: never })
+  | (TripStopCommonInput & {
+      location: Point;
+      /** Meters, 1–10,000. Default 100. */
+      radius?: number;
+      geofenceTag?: never;
+      geofenceExternalId?: never;
+    });
+
 export interface Trip {
   id: string;
   externalId: string;
@@ -651,14 +849,8 @@ export interface Trip {
   approachingThreshold?: number;
   scheduledArrivalAt?: string | null;
   metadata?: Metadata;
-  eta?: {
-    /** Minutes. */
-    duration?: number;
-    /** Meters. */
-    distance?: number;
-    /** `routing` from a routing engine, `estimate` from distance. */
-    source?: 'routing' | 'estimate';
-  } | null;
+  /** With stops: the current stop's ETA plus the legs between the unfinished stops after it. */
+  eta?: TripEta | null;
   delay?: {
     /** Minutes late (negative: early). */
     scheduledArrivalTimeDelay?: number;
@@ -668,6 +860,13 @@ export interface Trip {
   approachingAt?: string | null;
   arrivedAt?: string | null;
   endedAt?: string | null;
+  /**
+   * Trips with stops only (a single-destination trip has neither key). The last stop is the destination: the
+   * trip's destination fields, `status`, `eta` and `delay` are about it.
+   */
+  stops?: TripStop[];
+  /** Trips with stops: the first stop still pending or approaching, or `null` once every stop is done. */
+  currentStopIndex?: number | null;
   [key: string]: unknown;
 }
 
@@ -686,6 +885,11 @@ export interface CreateTripInput {
   /** When it should arrive; enables delay tracking. */
   scheduledArrivalAt?: DateInput;
   metadata?: Metadata;
+  /**
+   * Secret key only (a publishable key gets 403 `secret_key_required`): 1–25 stops, in order, instead of
+   * `destinationGeofenceTag` and `destinationGeofenceExternalId` (both is a 400). The last one is the destination.
+   */
+  stops?: TripStopInput[];
 }
 
 export interface UpdateTripInput {
@@ -1120,4 +1324,199 @@ export interface DatasetImport {
   } | null;
   createdAt: string;
   finishedAt: string | null;
+}
+
+/* ------------------------------------------------------------------ tilesets */
+
+/** A point layer made from a polygon dataset: the center of mass, or a point always inside. */
+export type DerivedPoints = 'centroid' | 'point_on_surface';
+
+/** One layer of a tileset: one of the project's hosted datasets. */
+export interface HostedLayerInput {
+  /** The dataset's name; also the layer's name in the tiles. */
+  dataset: string;
+  /** The columns to put in the tiles. Left out: the dataset's columns now, plus `external_id`. `[]`: none. */
+  properties?: string[];
+  minZoom?: number;
+  maxZoom?: number;
+  simplifyTolerance?: number;
+  /** Polygon datasets: also `{dataset}_centroids` and/or `{dataset}_labels` point layers. */
+  derivedPoints?: DerivedPoints[];
+}
+
+export interface CreateTilesetInput {
+  /** 2–48 characters: lowercase letters, digits, `-` and `_`, starting with a letter. */
+  name: string;
+  /** 0–24, default 0. */
+  minZoom?: number;
+  /** 0–24, default 14. */
+  maxZoom?: number;
+  /** At least 1; at most 20 per tileset, derived point layers included. */
+  layers: HostedLayerInput[];
+  /** Up to 500 characters. */
+  attribution?: string;
+  /** Up to 500 characters. */
+  description?: string;
+}
+
+/** What you leave out stays as it is. */
+export interface UpdateTilesetInput {
+  minZoom?: number;
+  maxZoom?: number;
+  /** Replaces the list. New layers restart a running tileset (empty tiles). */
+  layers?: HostedLayerInput[];
+  /** `null` clears it. */
+  attribution?: string | null;
+  /** `null` clears it. */
+  description?: string | null;
+}
+
+export type TilesetStatus = 'draft' | 'provisioning' | 'building' | 'live' | 'paused' | 'failed';
+
+export interface TilesetLayer {
+  dataset: string;
+  properties: string[];
+  /** Made with every column (`properties` left out); `properties` is what that gave then. */
+  allProperties: boolean;
+  minZoom?: number | null;
+  maxZoom?: number | null;
+  simplifyTolerance?: number | null;
+  derivedPoints: DerivedPoints[];
+  [key: string]: unknown;
+}
+
+export interface Tileset {
+  id: string;
+  name: string;
+  minZoom: number;
+  maxZoom: number;
+  layers: TilesetLayer[];
+  /** The tiles' layers, derived point layers included: a style's `source-layer`. */
+  layerNames: string[];
+  attribution: string | null;
+  description: string | null;
+  status: TilesetStatus | (string & {});
+  /** Why it failed or isn't live yet. */
+  statusMessage: string | null;
+  /** On the tile edge; add a publishable key (`?key=pk_live_…`). */
+  tileJsonUrl: string;
+  tileUrl: string;
+  eventsUrl: string;
+  lastUpdateAt: string | null;
+  createdAt: string;
+  [key: string]: unknown;
+}
+
+export interface CreateTilesetResult {
+  tileset: Tileset;
+  /**
+   * Present when the tileset was made but couldn't start: it's kept (its `status` and `statusMessage` say why);
+   * start it again with `tilesets.deploy`.
+   */
+  deployError?: { code: string; message: string };
+}
+
+/* ------------------------------------------------------------------ georeferenced maps */
+
+export type GeorefTransform = 'polynomial1' | 'polynomial2' | 'tps';
+export type GeorefResampling = 'near' | 'bilinear' | 'cubic' | 'lanczos';
+export type GeorefStatus = 'draft' | 'processing' | 'ready' | 'failed';
+
+/** A ground control point: a pixel of the image and the coordinate it shows. */
+export interface GeorefGcp {
+  /** 1–64 characters, unique in the map. */
+  id: string;
+  /** `[x, y]` in full-resolution image pixels, origin top-left. */
+  pixel: [number, number];
+  /** `[longitude, latitude]`; latitude within ±85.05. */
+  lngLat: [number, number];
+  /** Default true. */
+  enabled?: boolean;
+}
+
+export interface GeorefFit {
+  transform: GeorefTransform;
+  /** Enough enabled points to fit this transform. */
+  ok: boolean;
+  /** Enabled points the transform needs. */
+  needed: number;
+  /** Per point: meters on the ground between where it says it is and where the fitted transform puts it. */
+  residuals: { id: string; meters: number }[];
+  /** Root mean square of the residuals, meters (0 for `tps`); `null` without a fit. */
+  rmse: number | null;
+}
+
+export interface GeorefMap {
+  id: string;
+  projectId: string;
+  name: string;
+  status: GeorefStatus | (string & {});
+  /** While processing (`Queued`, `Warping and tiling`) or why it failed. */
+  statusMessage: string | null;
+  /** Full-resolution pixels. */
+  width: number;
+  height: number;
+  /** The preview image (`georef.image`). */
+  imageUrl: string;
+  /** Preview width / full width: divide preview pixels by it to get full-resolution `pixel` values. */
+  previewScale: number;
+  gcps: Required<GeorefGcp>[];
+  transform: GeorefTransform;
+  resampling: GeorefResampling;
+  /** A polygon in image pixels; only what's inside is published. */
+  cropPixels: [number, number][] | null;
+  fit: GeorefFit;
+  /** Once published: `[west, south, east, north]`. */
+  bounds: [number, number, number, number] | null;
+  minZoom: number | null;
+  maxZoom: number | null;
+  /** Once published; on the tile edge, with a publishable key. */
+  tileJsonUrl: string | null;
+  tileUrl: string | null;
+  /** Once published: the warped GeoTIFF (`georef.download`). */
+  downloadUrl: string | null;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  [key: string]: unknown;
+}
+
+/** What you leave out stays as it is. */
+export interface UpdateGeorefInput {
+  /** 1–120 characters. */
+  name?: string;
+  /** Replaces the whole list (up to 500). Points outside the image are a 400. */
+  gcps?: GeorefGcp[];
+  /** `polynomial1` (affine, ≥ 3 points), `polynomial2` (≥ 6) or `tps` (thin-plate spline, ≥ 3). */
+  transform?: GeorefTransform;
+  /** Default `bilinear`. */
+  resampling?: GeorefResampling;
+  /** 3–200 `[x, y]` image pixels, inside the image; `null` clears it. */
+  cropPixels?: [number, number][] | null;
+}
+
+/** An image to georeference: PNG, JPEG, TIFF, WebP, JPEG 2000, GIF or BMP, up to 200 MB and 400 megapixels. */
+export type GeorefImage = Blob | ArrayBuffer | Uint8Array | ReadableStream<Uint8Array>;
+
+export interface UploadGeorefOptions {
+  /** The map's name (≤ 120 characters). Default: the file name without its extension. */
+  name?: string;
+  /** The file name sent with the image. Default a `File`'s own name, else `image`. */
+  filename?: string;
+  /** Per attempt. Default the client's timeout or 120000, whichever is longer. */
+  timeoutMs?: number;
+}
+
+/** A file the API sent. Read it once: `arrayBuffer()`, `blob()`, or stream `body`. */
+export interface DownloadedFile {
+  /** The HTTP response, its body unread. */
+  response: Response;
+  body: ReadableStream<Uint8Array> | null;
+  contentType: string | null;
+  /** Bytes, when the API said. */
+  contentLength: number | null;
+  /** From Content-Disposition, when there is one. */
+  filename: string | null;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  blob(): Promise<Blob>;
 }

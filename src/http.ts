@@ -30,10 +30,16 @@ export interface RequestOptions {
   query?: Query;
   /** Sent as JSON. */
   body?: unknown;
-  /** Sent as it is, instead of `body`: a file's bytes or text. */
-  rawBody?: string | Blob | ArrayBuffer | Uint8Array;
+  /** Sent as it is, instead of `body`: a file's bytes or text, or a stream (sent with `duplex: 'half'`). */
+  rawBody?: string | Blob | ArrayBuffer | Uint8Array | ReadableStream<Uint8Array>;
   /** Content-Type for `rawBody`. Default `application/octet-stream`. */
   contentType?: string;
+  /** Sent as multipart/form-data, instead of `body`; fetch sets the Content-Type and its boundary. */
+  formData?: FormData;
+  /** Retries for this request, instead of the client's `maxRetries` (0 for a body that can't be sent twice). */
+  maxRetries?: number;
+  /** API error codes not retried even on a status that otherwise is (a 502 or 503 that is the API's own answer). */
+  noRetryCodes?: readonly string[];
   /** This request's timeout per attempt, instead of the client's. */
   timeoutMs?: number;
   /**
@@ -161,11 +167,25 @@ export class HttpClient {
   }
 
   async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+    return this.withRetries(options, () => this.send<T>(method, path, options));
+  }
+
+  /**
+   * For files: the response itself once its headers are in, its body unread (the timeout covers the headers only).
+   * Error responses are read and thrown as `MapSocketError`, and retried like `request`.
+   */
+  async requestRaw(method: string, path: string, options: RequestOptions = {}): Promise<Response> {
+    return this.withRetries(options, async () => (await this.fetchResponse(method, path, options, '*/*', false)).res);
+  }
+
+  private async withRetries<R>(options: RequestOptions, attemptOnce: () => Promise<R>): Promise<R> {
+    const maxRetries = Math.max(0, options.maxRetries ?? this.maxRetries);
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.send<T>(method, path, options);
+        return await attemptOnce();
       } catch (e) {
-        if (!(e instanceof MapSocketError) || !isRetryable(e) || attempt >= this.maxRetries) throw e;
+        if (!(e instanceof MapSocketError) || !isRetryable(e) || attempt >= maxRetries) throw e;
+        if (options.noRetryCodes?.includes(e.code)) throw e;
         if (options.idempotent === false && !(e.status === 429 && e.code === 'rate_limited')) throw e;
         const delay = this.retryDelay(attempt, e.retryAfter);
         if (delay === null) throw e;
@@ -185,16 +205,38 @@ export class HttpClient {
   }
 
   private async send<T>(method: string, path: string, options: RequestOptions): Promise<T> {
+    const { res, text } = await this.fetchResponse(method, path, options, 'application/json', true);
+    if (res.status === 204 || !text) return undefined as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch (e) {
+      throw new MapSocketError(res.status, 'invalid_response', 'MapSocket returned a response that is not JSON', { cause: e });
+    }
+  }
+
+  /** One attempt. An error response is read and thrown; a good one is read too when `readBody`, else left unread. */
+  private async fetchResponse(
+    method: string,
+    path: string,
+    options: RequestOptions,
+    accept: string,
+    readBody: boolean,
+  ): Promise<{ res: Response; text: string | null }> {
     const url = `${this.baseUrl}${path}${encodeQuery(options.query)}`;
     const headers: Record<string, string> = {
       Authorization: this.apiKey,
-      Accept: 'application/json',
+      Accept: accept,
     };
     if (this.userAgent) headers['User-Agent'] = this.userAgent;
     let body: BodyInit | undefined;
-    if (options.rawBody !== undefined) {
+    let duplex: 'half' | undefined;
+    if (options.formData !== undefined) {
+      body = options.formData;
+    } else if (options.rawBody !== undefined) {
       headers['Content-Type'] = options.contentType ?? 'application/octet-stream';
       body = options.rawBody as BodyInit;
+      // fetch needs this for a stream body (Node, and browsers that can stream uploads).
+      if (typeof ReadableStream !== 'undefined' && options.rawBody instanceof ReadableStream) duplex = 'half';
     } else if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(options.body);
@@ -209,10 +251,12 @@ export class HttpClient {
     }, timeoutMs);
 
     let res: Response;
-    let text: string;
+    let text: string | null = null;
     try {
-      res = await this.fetchImpl(url, { method, headers, body, signal: controller.signal });
-      text = await res.text();
+      const init: RequestInit & { duplex?: 'half' } = { method, headers, body, signal: controller.signal };
+      if (duplex) init.duplex = duplex;
+      res = await this.fetchImpl(url, init);
+      if (readBody || !res.ok) text = await res.text();
     } catch (e) {
       if (e instanceof MapSocketError) throw e;
       if (timedOut) {
@@ -224,13 +268,8 @@ export class HttpClient {
       clearTimeout(timer);
     }
 
-    if (!res.ok) throw errorFromResponse(res, text);
-    if (res.status === 204 || text.length === 0) return undefined as T;
-    try {
-      return JSON.parse(text) as T;
-    } catch (e) {
-      throw new MapSocketError(res.status, 'invalid_response', 'MapSocket returned a response that is not JSON', { cause: e });
-    }
+    if (!res.ok) throw errorFromResponse(res, text ?? '');
+    return { res, text };
   }
 }
 
