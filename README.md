@@ -148,7 +148,12 @@ turned on and set up in the project's fraud settings, else 402 `plan_limit`, 409
 used or expired one, and the fix is a new `challenge`. For that reason `attest` isn't retried after an error that may
 have reached the API (a timeout, network error or 5xx), only after 429 `rate_limited`.
 Other errors: 400 `invalid_attestation`, 409 `attestation_key_unknown` and 429 `rate_limited` (10 challenges a minute
-per device).
+per device and, with a publishable key, 60 a minute per client address).
+
+A `track` response to a publishable key (an app or the browser tracker) has only `{ passed, device }` as
+`user.fraud`, and its events leave out `user.blocked`; secret-key calls, webhooks and `fraud.getUser` get the whole
+state (score, level, signals, reasons, block state, network). The user's `recordedAt` is the stored fix's own time,
+and `lastSeenAt` is when MapSocket received it, by the server's clock.
 
 Dates may be passed as `Date` objects or ISO strings. Array filters (`types`, `tags`, `status`, `chains`,
 `categories`) are sent comma-separated.

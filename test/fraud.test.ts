@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FRAUD_SIGNAL_CODES, GEO_EVENT_TYPES, MapSocket, MapSocketError, type FraudCheckResult } from '../src/index.js';
+import { FRAUD_SIGNAL_CODES, GEO_EVENT_TYPES, MapSocket, MapSocketError, type FraudCheckResult, type PublicFraudState } from '../src/index.js';
 import { apiError, json, mockFetch } from './helpers.js';
 
 const BASE = 'https://api.mapsocket.com';
@@ -163,6 +163,27 @@ describe('fraud', () => {
     for (const code of ['fraud_integrity_failed', 'fraud_attestation_failed', 'fraud_no_attestation', 'fraud_timezone_mismatch']) {
       expect(FRAUD_SIGNAL_CODES).toContain(code);
     }
+  });
+
+  it('track with a publishable key returns only passed and device, plus recordedAt', async () => {
+    const device = { platform: 'android', verdict: 'passed', attestedAt: '2026-12-25T09:00:00.000Z', expiresAt: '2026-12-26T09:00:00.000Z' } as const;
+    const user = {
+      userId: 'u1',
+      fraud: { passed: true, device },
+      recordedAt: '2026-12-25T09:59:58.000Z',
+      lastSeenAt: '2026-12-25T10:00:00.000Z',
+    };
+    const m = mockFetch(json(200, { user, events: [], geofences: [] }));
+    const res = await new MapSocket({ publishableKey: 'pk_live_example', fetch: m.fetch, maxRetries: 0 }).track({
+      userId: 'u1',
+      latitude: 1,
+      longitude: 2,
+    });
+    const fraud: PublicFraudState | undefined = res.user?.fraud;
+    expect(fraud).toEqual({ passed: true, device });
+    expect(res.user?.fraud?.score).toBeUndefined();
+    expect(res.user?.fraud?.blocked).toBeUndefined();
+    expect(res.user?.recordedAt).toBe(user.recordedAt);
   });
 
   it('track sends timeZone as given', async () => {
