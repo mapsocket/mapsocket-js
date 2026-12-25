@@ -8,6 +8,9 @@ export {
   Places,
   Fraud,
   Datasets,
+  Tilesets,
+  Georef,
+  type ElevationApi,
   type MapSocketOptions,
 } from './client.js';
 export { MapSocketError, WebhookVerificationError } from './errors.js';

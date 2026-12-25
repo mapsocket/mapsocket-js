@@ -11,6 +11,35 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
 
 ### Added
 
+- `tilesets` (`/v1/tilesets…`, secret key): `list()`, `create(input)` (resolves to `{ tileset, deployError? }`: a
+  tileset that couldn't start is kept, and `deployError` says why), `get(name)`, `update(name, input)` (503
+  `worker_unavailable`: saved, not applied yet; not retried), `delete(name)` and `deploy(name)`. Types `Tileset`,
+  `TilesetLayer`, `TilesetStatus`, `HostedLayerInput`, `DerivedPoints`, `CreateTilesetInput`, `UpdateTilesetInput`
+  and `CreateTilesetResult`. `create` is retried only after 429 `rate_limited`.
+- `georef` (`/v1/georef/maps…`, secret key): `list()`, `upload(image, { name?, filename?, timeoutMs? })`
+  (multipart/form-data from a `Blob`/`File`, `ArrayBuffer`, `Uint8Array` or a streamed `ReadableStream`), `get(id)`,
+  `update(id, { name?, gcps?, transform?, resampling?, cropPixels? })`, `publish(id)` (202, `status: 'processing'`),
+  `delete(id)`, and `image(id)` / `download(id)`, which resolve to a `DownloadedFile` (the response, `body`,
+  `arrayBuffer()`, `blob()`, `contentType`, `contentLength`, `filename`). `upload` and `publish` are retried only
+  after 429 `rate_limited`; a streamed upload is never retried. Types `GeorefMap`, `GeorefGcp`, `GeorefFit`,
+  `GeorefTransform`, `GeorefResampling`, `GeorefStatus`, `GeorefImage`, `UpdateGeorefInput`, `UploadGeorefOptions`
+  and `DownloadedFile`.
+- `elevation.profile({ line | polyline, precision?, samples? | spacing?, units? })` (`POST /v1/elevation/profile`,
+  either key): length, min and max elevation, ascent, descent and the samples. `elevation(points)` works as before.
+  The browser tracker has `getElevationProfile(input)`. Types `ElevationProfileInput`, `ElevationProfile`,
+  `ElevationProfilePoint` and `LineStringGeometry`.
+- `geofences.refresh(tag, externalId)` (`POST /v1/geofences/{tag}/{externalId}/refresh`): recompute an isochrone.
+  `geofences.refreshIsochrones({ tag?, after?, computedBefore?, limit? })` (`POST /v1/geofences/refresh-isochrones`)
+  resolves to `{ refreshed, failed, next, stopped }`. Both are retried only after 429 `rate_limited` (each attempt
+  spends one of the project's hourly recomputes) and wait at least 30 s and 60 s per attempt (`{ timeoutMs }`). `Geofence.isochroneComputedAt`. Types `RefreshIsochronesInput`,
+  `RefreshIsochronesResult` and `RefreshIsochronesStop`.
+- Trips with stops: `CreateTripInput.stops` (1–25 geofence or point stops, secret key), `Trip.stops` and
+  `Trip.currentStopIndex`, and `trips.skipStop(id, index)` (`POST /v1/trips/{id}/stops/{index}/skip`, retried only
+  after 429 `rate_limited`). Event types `user.approaching_trip_stop` and `user.arrived_at_trip_stop` in
+  `GEO_EVENT_TYPES`. Types `TripStop` (`metadata` optional: publishable keys don't get it), `TripStopInput`,
+  `TripStopStatus`, `TripEta`, `TripStopEventData`, `TripStopEvent`, `BlockEventData` and `TripRef` (the type of
+  `GeoEvent.trip`, with `currentStopIndex` and `stopCount` for trips with stops).
+- `Tilesets`, `Georef` and the `ElevationApi` type are exported.
 - `TrackedUser.recordedAt`: the stored location's own time (the fix's `recordedAt`). `lastSeenAt` is now documented
   as the server's clock when the fix arrived, which is what the API returns.
 - Types `PublicFraudState` (`{ passed, device }`, what a `track` response to a publishable key has as `user.fraud`)
@@ -22,6 +51,9 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
   "Secret key only": the API no longer returns score, level, signals, reasons, block and bypass state or network
   facts to a publishable key. Code that read those fields as always present may need a `?.` or a check.
   `FraudUserResult.fraud` (`fraud.getUser`) is `FullFraudState`, so it is unchanged in practice.
+- `MapSocket.elevation` is now a property (a function with `profile` on it) rather than a prototype method. Calls
+  are unchanged.
+- The browser tracker's `startTrip` input leaves out `stops` (a publishable key can't start a trip with stops).
 - Docs: a `track` response to a publishable key leaves out `user.blocked` events, and `fraud.challenge` has a
   per-client-address limit with a publishable key (60 a minute) besides the per-device one.
 

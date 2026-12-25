@@ -1,7 +1,20 @@
 import { MapSocketError } from './errors.js';
-import { formatLatLng, HttpClient, isBrowser, seg, type FetchLike } from './http.js';
+import { formatLatLng, HttpClient, isBrowser, seg, toIso, type FetchLike } from './http.js';
 import * as shared from './shared.js';
 import type {
+  CreateTilesetInput,
+  CreateTilesetResult,
+  DownloadedFile,
+  ElevationProfile,
+  ElevationProfileInput,
+  GeorefImage,
+  GeorefMap,
+  RefreshIsochronesInput,
+  RefreshIsochronesResult,
+  Tileset,
+  UpdateGeorefInput,
+  UpdateTilesetInput,
+  UploadGeorefOptions,
   Beacon,
   CreateDatasetInput,
   Dataset,
@@ -92,6 +105,11 @@ abstract class Resource {
   constructor(protected readonly http: HttpClient) {}
 }
 
+/** One isochrone recompute: the routing engine gets 15 s. */
+const REFRESH_TIMEOUT_MS = 30_000;
+/** A bulk recompute: the API stops starting new ones after 20 s, and the one in progress gets 15 s. */
+const BULK_REFRESH_TIMEOUT_MS = 60_000;
+
 /** Geofence CRUD, import, search and checks. */
 export class Geofences extends Resource {
   /** `GET /v1/geofences` (secret key). */
@@ -151,6 +169,46 @@ export class Geofences extends Resource {
     });
   }
 
+  /**
+   * `POST /v1/geofences/{tag}/{externalId}/refresh`: recompute an isochrone's polygon from its stored center,
+   * minutes and mode (secret key; one API call). Only `geometry`, `isochroneComputedAt` and `updatedAt` change, and
+   * no events are sent: each user's next `track` is compared with the new polygon.
+   *
+   * Errors: 409 `not_isochrone` (a circle or polygon), 409 `geofence_changed` (replaced meanwhile: get it and retry),
+   * 502 `routing_unavailable` (the old polygon stays), 501 `routing_not_configured`, and 429 `rate_limited` with
+   * `retryAfter` once the project's 1,000 recomputes an hour are spent (waited out and retried only when it's a
+   * minute or less). Each attempt that reaches the API spends one of those, so it's retried only after 429
+   * `rate_limited`, never after a timeout or a 5xx. Waits at least 30 s (the routing engine can take 15).
+   */
+  async refresh(tag: string, externalId: string, options: { timeoutMs?: number } = {}): Promise<Geofence> {
+    const res = await this.http.request<{ geofence: Geofence }>('POST', `/v1/geofences/${seg(tag)}/${seg(externalId)}/refresh`, {
+      idempotent: false,
+      timeoutMs: options.timeoutMs ?? Math.max(this.http.timeoutMs, REFRESH_TIMEOUT_MS),
+    });
+    return res.geofence;
+  }
+
+  /**
+   * `POST /v1/geofences/refresh-isochrones`: recompute up to 25 isochrones in id order, one after another (secret
+   * key; one API call each one stored). While `next` isn't `null`, pass it back as `after`. `stopped` says why a call
+   * ended early (`time_limit` after 20 s, `routing_unavailable` after 3 failures in a row, `rate_limited`).
+   *
+   * Errors: 409 `refresh_running` (another bulk call for the project is running), 429 `rate_limited` with
+   * `retryAfter` when nothing could be recomputed. Retried only after 429 `rate_limited`, never after a timeout or a
+   * 5xx: the first attempt may still be recomputing. Waits at least 60 s: the API works for up to 20 s, and the
+   * isochrone in progress then can take 15 more.
+   */
+  async refreshIsochrones(input: RefreshIsochronesInput = {}, options: { timeoutMs?: number } = {}): Promise<RefreshIsochronesResult> {
+    const { computedBefore, ...rest } = input;
+    const body = computedBefore === undefined ? rest : { ...rest, computedBefore: toIso(computedBefore) };
+    const res = await this.http.request<RefreshIsochronesResult>('POST', '/v1/geofences/refresh-isochrones', {
+      body,
+      idempotent: false,
+      timeoutMs: options.timeoutMs ?? Math.max(this.http.timeoutMs, BULK_REFRESH_TIMEOUT_MS),
+    });
+    return { ...res, refreshed: res?.refreshed ?? [], failed: res?.failed ?? [], next: res?.next ?? null, stopped: res?.stopped ?? null };
+  }
+
   /** `GET /v1/geofences/{tag}/{externalId}/users`: users inside this geofence now (secret key). */
   async listUsers(tag: string, externalId: string, params: ListGeofenceUsersParams = {}): Promise<TrackedUser[]> {
     const res = await this.http.request<{ users?: TrackedUser[] }>('GET', `/v1/geofences/${seg(tag)}/${seg(externalId)}/users`, {
@@ -187,6 +245,21 @@ export class Trips extends Resource {
   /** `DELETE /v1/trips/{id}` (secret key). */
   async delete(id: string): Promise<void> {
     await this.http.request<void>('DELETE', `/v1/trips/${seg(id)}`);
+  }
+
+  /**
+   * `POST /v1/trips/{id}/stops/{index}/skip` (secret key): mark a pending or approaching stop `skipped` (`index` from
+   * 0). Skipping the current stop makes the next one current. Returns the trip with the `user.updated_trip` event it
+   * sent. 400 for the last stop (complete or cancel the trip instead), a stop already reached or skipped, an ended
+   * trip or one without stops; 404 for no such stop; 409 `trip_changed` if it was restarted or deleted meanwhile.
+   * Retried only after 429 `rate_limited`: a second skip that reached the API would be a 400.
+   */
+  async skipStop(id: string, index: number): Promise<TripResult> {
+    if (!Number.isInteger(index) || index < 0) {
+      throw new MapSocketError(0, 'invalid_request', `A stop index is a whole number from 0 (got ${index})`);
+    }
+    const res = await this.http.request<TripResult>('POST', `/v1/trips/${seg(id)}/stops/${index}/skip`, { idempotent: false });
+    return { trip: res.trip, events: res.events ?? [] };
   }
 }
 
@@ -369,7 +442,7 @@ export class Fraud extends Resource {
 /** Uploads and exports wait at least this long per attempt (or the client's timeout, if it's longer). */
 const LONG_TIMEOUT_MS = 120_000;
 
-/** Hosted datasets: your features stored by MapSocket, served as live tiles by tilesets made in the dashboard (secret key). */
+/** Hosted datasets: your features stored by MapSocket, served as live tiles by tilesets (`tilesets`, or the dashboard). Secret key. */
 export class Datasets extends Resource {
   /** `GET /v1/datasets`. */
   async list(): Promise<Dataset[]> {
@@ -505,6 +578,240 @@ export class Datasets extends Resource {
 }
 
 /**
+ * Tilesets over hosted datasets, by name (secret key): vector tiles made on demand that follow every write.
+ * Tilesets over your own database (Enterprise) stay in the dashboard: by name they're 400 `dashboard_only`.
+ */
+export class Tilesets extends Resource {
+  /** `GET /v1/tilesets`: oldest first. */
+  async list(): Promise<Tileset[]> {
+    const res = await this.http.request<{ tilesets?: Tileset[] }>('GET', '/v1/tilesets');
+    return res?.tilesets ?? [];
+  }
+
+  /**
+   * `POST /v1/tilesets`: make a tileset and start it. If it can't start, it's kept and `deployError` says why (try
+   * `deploy` again). A taken name is 409 `conflict`; over the plan's tilesets or layers, 402 `plan_limit`; bad input,
+   * 400 `invalid_tileset`. Retried only after 429 `rate_limited`: a second create that reached the API would be a 409.
+   */
+  async create(input: CreateTilesetInput): Promise<CreateTilesetResult> {
+    const res = await this.http.request<CreateTilesetResult>('POST', '/v1/tilesets', { body: input, idempotent: false });
+    return res.deployError ? { tileset: res.tileset, deployError: res.deployError } : { tileset: res.tileset };
+  }
+
+  /** `GET /v1/tilesets/{name}`. */
+  async get(name: string): Promise<Tileset> {
+    const res = await this.http.request<{ tileset: Tileset }>('GET', `/v1/tilesets/${seg(name)}`);
+    return res.tileset;
+  }
+
+  /**
+   * `PATCH /v1/tilesets/{name}`: zooms, layers, credits. New layers restart a running tileset. 503
+   * `worker_unavailable` means the change was saved but its worker couldn't take it yet: call `deploy` (it isn't
+   * retried, as the API already has the change).
+   */
+  async update(name: string, input: UpdateTilesetInput): Promise<Tileset> {
+    const res = await this.http.request<{ tileset: Tileset }>('PATCH', `/v1/tilesets/${seg(name)}`, {
+      body: input,
+      noRetryCodes: ['worker_unavailable'],
+    });
+    return res.tileset;
+  }
+
+  /** `DELETE /v1/tilesets/{name}`: stops it and deletes it with its stored tiles. Its datasets stay. */
+  async delete(name: string): Promise<void> {
+    await this.http.request<void>('DELETE', `/v1/tilesets/${seg(name)}`);
+  }
+
+  /** `POST /v1/tilesets/{name}/deploy`: start it again, after a failed start, a 503 on an edit, or a pause. */
+  async deploy(name: string): Promise<Tileset> {
+    const res = await this.http.request<{ tileset: Tileset }>('POST', `/v1/tilesets/${seg(name)}/deploy`);
+    return res.tileset;
+  }
+}
+
+/**
+ * Georeferenced maps (secret key, reads included): upload a scanned map or photo, place control points, pick a
+ * transform, publish as raster tiles and a GeoTIFF. Not counted as API calls; the plan caps how many maps you keep.
+ */
+export class Georef extends Resource {
+  /** `GET /v1/georef/maps`: most recently changed first. */
+  async list(): Promise<GeorefMap[]> {
+    const res = await this.http.request<{ maps?: GeorefMap[] }>('GET', '/v1/georef/maps');
+    return res?.maps ?? [];
+  }
+
+  /**
+   * `POST /v1/georef/maps`: upload an image as multipart/form-data. A `Blob`/`File`, `ArrayBuffer` or `Uint8Array`
+   * (a Node `Buffer`) is sent with its length, so a file over 200 MB is refused before it's sent; a `ReadableStream`
+   * is streamed (Node, Bun, Deno, edge runtimes), never held in memory, and never retried.
+   *
+   * Errors: 402 `plan_limit` (the plan's maps), 413 `payload_too_large`, 400 for anything but a PNG, JPEG, TIFF,
+   * WebP, JPEG 2000, GIF or BMP, 503 `busy` while another upload to the project is arriving. Retried only after 429
+   * `rate_limited` (never for a stream): after a timeout or 5xx the map may have been made.
+   */
+  async upload(image: GeorefImage, options: UploadGeorefOptions = {}): Promise<GeorefMap> {
+    const timeoutMs = options.timeoutMs ?? Math.max(this.http.timeoutMs, LONG_TIMEOUT_MS);
+    const ownName = typeof Blob !== 'undefined' && image instanceof Blob ? (image as Blob & { name?: unknown }).name : undefined;
+    const filename = options.filename ?? (typeof ownName === 'string' && ownName ? ownName : 'image');
+    let res: { map: GeorefMap };
+    if (typeof ReadableStream !== 'undefined' && image instanceof ReadableStream) {
+      const form = multipartStream(image, filename, options.name);
+      try {
+        res = await this.http.request('POST', '/v1/georef/maps', {
+          rawBody: form.body,
+          contentType: form.contentType,
+          timeoutMs,
+          maxRetries: 0,
+        });
+      } finally {
+        // Refused before it was all sent (a 402, a 413, a dropped connection): close the caller's stream.
+        await form.release();
+      }
+    } else {
+      const form = new FormData();
+      if (options.name !== undefined) form.append('name', options.name);
+      const blob = image instanceof Blob ? image : new Blob([image as BlobPart]);
+      form.append('file', blob, filename);
+      res = await this.http.request('POST', '/v1/georef/maps', { formData: form, timeoutMs, idempotent: false });
+    }
+    return res.map;
+  }
+
+  /** `GET /v1/georef/maps/{id}`: poll this for `status` after `publish`. */
+  async get(id: string): Promise<GeorefMap> {
+    const res = await this.http.request<{ map: GeorefMap }>('GET', `/v1/georef/maps/${seg(id)}`);
+    return res.map;
+  }
+
+  /**
+   * `PATCH /v1/georef/maps/{id}`: control points (the whole list), transform, resampling, crop or name. What's
+   * published doesn't change until you publish again. Points or a crop outside the image, or two points with one id,
+   * are 400.
+   */
+  async update(id: string, input: UpdateGeorefInput): Promise<GeorefMap> {
+    const res = await this.http.request<{ map: GeorefMap }>('PATCH', `/v1/georef/maps/${seg(id)}`, { body: input });
+    return res.map;
+  }
+
+  /**
+   * `POST /v1/georef/maps/{id}/publish`: queue warping and tiling of what's saved now. Resolves (202) with
+   * `status: 'processing'`; poll `get` until `ready` or `failed` (`statusMessage` says why). 400 with too few enabled
+   * points for the transform, or while it's already processing. Retried only after 429 `rate_limited`.
+   */
+  async publish(id: string): Promise<GeorefMap> {
+    const res = await this.http.request<{ map: GeorefMap }>('POST', `/v1/georef/maps/${seg(id)}/publish`, { idempotent: false });
+    return res.map;
+  }
+
+  /** `DELETE /v1/georef/maps/{id}`: the map, its image, GeoTIFF and tiles. */
+  async delete(id: string): Promise<void> {
+    await this.http.request<void>('DELETE', `/v1/georef/maps/${seg(id)}`);
+  }
+
+  /**
+   * `GET /v1/georef/maps/{id}/image`: the preview to place points on (PNG or JPEG, ≤ 4096 px on the long side).
+   * Divide its pixel coordinates by the map's `previewScale` for `pixel` values.
+   */
+  async image(id: string, options: { timeoutMs?: number } = {}): Promise<DownloadedFile> {
+    return downloaded(await this.http.requestRaw('GET', `/v1/georef/maps/${seg(id)}/image`, options));
+  }
+
+  /**
+   * `GET /v1/georef/maps/{id}/download`: the warped Cloud-Optimized GeoTIFF (EPSG:3857). 404 `not_published` until
+   * the map has been published. `timeoutMs` covers the response's headers; stream `body` for a large file.
+   */
+  async download(id: string, options: { timeoutMs?: number } = {}): Promise<DownloadedFile> {
+    return downloaded(await this.http.requestRaw('GET', `/v1/georef/maps/${seg(id)}/download`, options));
+  }
+}
+
+function downloaded(res: Response): DownloadedFile {
+  const length = res.headers.get('content-length');
+  const disposition = res.headers.get('content-disposition');
+  const quoted = disposition ? /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition) : null;
+  return {
+    response: res,
+    get body() {
+      return res.body;
+    },
+    contentType: res.headers.get('content-type'),
+    contentLength: length !== null && /^\d+$/.test(length) ? Number(length) : null,
+    filename: quoted?.[1] ?? null,
+    arrayBuffer: () => res.arrayBuffer(),
+    blob: () => res.blob(),
+  };
+}
+
+/** A form field's name or file name, as browsers escape it. */
+function formQuote(s: string): string {
+  return s.replace(/"/g, '%22').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+}
+
+/** multipart/form-data around a stream: `name` (if any), then the stream as `file`, read only as it's sent. */
+function multipartStream(
+  file: ReadableStream<Uint8Array>,
+  filename: string,
+  name: string | undefined,
+): { body: ReadableStream<Uint8Array>; contentType: string; release(): Promise<void> } {
+  const bytes = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(bytes);
+  const boundary = `----mapsocket${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  const enc = new TextEncoder();
+  let head = '';
+  if (name !== undefined) head += `--${boundary}\r\nContent-Disposition: form-data; name="name"\r\n\r\n${name}\r\n`;
+  head += `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${formQuote(filename)}"\r\n`;
+  head += 'Content-Type: application/octet-stream\r\n\r\n';
+  const reader = file.getReader();
+  let started = false;
+  let finished = false;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!started) {
+        started = true;
+        controller.enqueue(enc.encode(head));
+        return;
+      }
+      const { done, value } = await reader.read();
+      if (!done) {
+        controller.enqueue(value);
+        return;
+      }
+      finished = true;
+      controller.enqueue(enc.encode(`\r\n--${boundary}--\r\n`));
+      controller.close();
+    },
+    cancel(reason) {
+      finished = true;
+      return reader.cancel(reason);
+    },
+  });
+  /** Cancel the source if it wasn't read to the end, and let go of it either way. */
+  const release = async () => {
+    if (!finished) {
+      finished = true;
+      await reader.cancel('MapSocket upload ended').catch(() => {});
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      /* a read still pending: the cancel above settles it */
+    }
+  };
+  return { body, contentType: `multipart/form-data; boundary=${boundary}`, release };
+}
+
+/** `elevation(points)` and `elevation.profile(input)`: either key. */
+export interface ElevationApi {
+  /** `GET /v1/elevation`: ground elevation at 1–100 points. */
+  (points: LatLng[], options?: ElevationOptions): Promise<ElevationResponse>;
+  /**
+   * `POST /v1/elevation/profile`: an elevation profile along a GeoJSON LineString or an encoded polyline, sampled
+   * at `samples` points (2–100, default 100) or every `spacing` meters. One API call, whatever the sample count.
+   */
+  profile(input: ElevationProfileInput): Promise<ElevationProfile>;
+}
+
+/**
  * The MapSocket API client for servers (Node 20+, Bun, Deno, edge runtimes).
  *
  * ```ts
@@ -521,6 +828,13 @@ export class MapSocket {
   readonly places: Places;
   readonly fraud: Fraud;
   readonly datasets: Datasets;
+  readonly tilesets: Tilesets;
+  readonly georef: Georef;
+  /**
+   * `elevation(points, { units })` (`GET /v1/elevation`, 1–100 points) and `elevation.profile(input)`
+   * (`POST /v1/elevation/profile`). Either key.
+   */
+  readonly elevation: ElevationApi;
   /** The key kind this client was made with. */
   readonly keyType: 'secret' | 'publishable';
   private readonly http: HttpClient;
@@ -563,6 +877,13 @@ export class MapSocket {
     this.places = new Places(this.http);
     this.fraud = new Fraud(this.http);
     this.datasets = new Datasets(this.http);
+    this.tilesets = new Tilesets(this.http);
+    this.georef = new Georef(this.http);
+    const http = this.http;
+    this.elevation = Object.assign(
+      (points: LatLng[], options: ElevationOptions = {}) => shared.getElevation(http, points, options),
+      { profile: (input: ElevationProfileInput) => shared.getElevationProfile(http, input) },
+    );
   }
 
   /** `POST /v1/track`: record a location for a user and get the events it fired. */
@@ -578,10 +899,5 @@ export class MapSocket {
   /** `GET /v1/search/places`: places near a point, nearest first. */
   searchPlaces(params: SearchPlacesParams): Promise<PlaceWithDistance[]> {
     return shared.searchPlaces(this.http, params);
-  }
-
-  /** `GET /v1/elevation`: ground elevation at 1–100 points. */
-  elevation(points: LatLng[], options: ElevationOptions = {}): Promise<ElevationResponse> {
-    return shared.getElevation(this.http, points, options);
   }
 }

@@ -5,6 +5,8 @@ import type {
   ContextResponse,
   CreateTripInput,
   ElevationOptions,
+  ElevationProfile,
+  ElevationProfileInput,
   ElevationResponse,
   LatLng,
   PlaceWithDistance,
@@ -52,6 +54,12 @@ export async function getElevation(
     query: { locations: points.map(formatLatLng).join('|'), units: options.units },
   });
   return { units: res?.units ?? options.units ?? 'm', elevations: res?.elevations ?? [] };
+}
+
+/** `POST /v1/elevation/profile`: read-only, so retried like a GET. */
+export async function getElevationProfile(http: HttpClient, input: ElevationProfileInput): Promise<ElevationProfile> {
+  const res = await http.request<ElevationProfile>('POST', '/v1/elevation/profile', { body: input });
+  return { ...res, elevations: res?.elevations ?? [] };
 }
 
 export async function createTrip(http: HttpClient, input: CreateTripInput): Promise<TripResult> {
