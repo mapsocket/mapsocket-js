@@ -249,6 +249,27 @@ await mapsocket.trips.skipStop(trip.id, 1); // user.updated_trip; 400 for the la
 A publishable key can't start a trip with stops (403 `secret_key_required`), and its responses and events show stops
 without `metadata`.
 
+### Trip project and task ids
+
+`externalProjectId` and `externalTaskId` (1–128 characters each, both or neither) link a trip to a task in your app.
+A project + task pair can have one active trip: starting another user's trip for it while one is still active is a
+409 `task_taken` (completed, canceled and expired trips don't count). The trip has them (`null` when not set), and
+trip events carry them in `trip` when set. `trips.list` and `events.list` filter by them; `events.list({ tripId })`
+returns one trip's events (by its MapSocket id).
+
+```ts
+const { trip } = await mapsocket.trips.create({
+  externalId: 'order-1001',
+  userId: 'courier-7',
+  destinationGeofenceTag: 'stores',
+  destinationGeofenceExternalId: 'lisbon-chiado',
+  externalProjectId: 'proj-17',
+  externalTaskId: 'task-204',
+});
+const active = await mapsocket.trips.list({ externalProjectId: 'proj-17', status: ['started', 'approaching'] });
+const events = await mapsocket.events.list({ tripId: trip.id });
+```
+
 From your server, pass the end user's IP as `ip` to `track` and `fraud.check` so the network signals (Tor,
 datacenter, IP country) run on their address rather than your server's. Only secret-key calls can send it (with a publishable key the API
 returns 400, and the connecting IP is used); without it, those signals are skipped. They run on paid plans once the project turns on network signals in its fraud settings.
