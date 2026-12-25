@@ -158,35 +158,87 @@ export interface FraudDevice {
   expiresAt: string | null;
 }
 
-/** A user's fraud state as of their last fix. */
-export interface FraudState {
+/**
+ * The part of a user's fraud state that a publishable key sees: what a `track` call made from an app or browser gets
+ * back as `user.fraud`. The rest (score, level, signals, reasons, block and bypass state, network facts) is left out,
+ * since the key ships inside the app.
+ */
+export interface PublicFraudState {
   /** Every check passed (or the user is bypassed), and the user isn't blocked. */
   passed: boolean;
-  bypassed: boolean;
-  blocked: boolean;
-  blockedUntil: string | null;
-  /** The note given when the user was blocked. */
-  blockDescription?: string | null;
-  mocked: boolean;
-  jumped: boolean;
-  inaccurate: boolean;
-  countryNotAllowed: boolean;
-  failureReasons: FraudSignalCode[];
-  /** Risk score of the last fix: the weights of its signals added up, at most 100. Absent before the first scored fix. */
-  score?: number;
-  /** `low` under 30, `medium` from 30, `high` from 70 (the project can move both lines). */
-  level?: FraudLevel;
-  /** What fired on the last fix. */
-  signals?: FraudSignal[];
-  /** What the network signals learned about the last fix's IP, or `null`. */
-  network?: FraudNetwork | null;
   /** The last fix's device and its attestation verdict, or `null`. */
   device?: FraudDevice | null;
-  lastMockedAt: string | null;
-  lastJumpedAt: string | null;
-  lastInaccurateAt: string | null;
   [key: string]: unknown;
 }
+
+/**
+ * A user's fraud state as of their last fix.
+ *
+ * Which fields are present depends on the key. A `track` response to a publishable key (an app or browser, including
+ * the browser tracker) has only `passed` and `device`, so every other field here is optional. Secret-key responses
+ * (`track`, the `users` and geofence-user calls), webhooks and `fraud.getUser` have the whole object
+ * ({@link FullFraudState}).
+ */
+export interface FraudState extends PublicFraudState {
+  /** Secret key only. The user is exempt from the fraud checks. */
+  bypassed?: boolean;
+  /** Secret key only. A block is in force. */
+  blocked?: boolean;
+  /** Secret key only. When the block ends, or `null` for none or until unblocked. */
+  blockedUntil?: string | null;
+  /** Secret key only. The note given when the user was blocked. */
+  blockDescription?: string | null;
+  /** Secret key only. */
+  mocked?: boolean;
+  /** Secret key only. */
+  jumped?: boolean;
+  /** Secret key only. */
+  inaccurate?: boolean;
+  /** Secret key only. */
+  countryNotAllowed?: boolean;
+  /** Secret key only. Why the last fix failed. */
+  failureReasons?: FraudSignalCode[];
+  /**
+   * Secret key only. Risk score of the last fix: the weights of its signals added up, at most 100. Absent before the
+   * first scored fix.
+   */
+  score?: number;
+  /** Secret key only. `low` under 30, `medium` from 30, `high` from 70 (the project can move both lines). */
+  level?: FraudLevel;
+  /** Secret key only. What fired on the last fix. */
+  signals?: FraudSignal[];
+  /** Secret key only. What the network signals learned about the last fix's IP, or `null`. */
+  network?: FraudNetwork | null;
+  /** Secret key only. */
+  lastMockedAt?: string | null;
+  /** Secret key only. */
+  lastJumpedAt?: string | null;
+  /** Secret key only. */
+  lastInaccurateAt?: string | null;
+}
+
+/**
+ * The whole fraud state, as secret-key responses, webhooks and `fraud.getUser` return it. `score`, `level`,
+ * `signals`, `network`, `device` and `blockDescription` may still be absent (before the first scored fix, or from
+ * older rows).
+ */
+export type FullFraudState = FraudState &
+  Required<
+    Pick<
+      FraudState,
+      | 'bypassed'
+      | 'blocked'
+      | 'blockedUntil'
+      | 'mocked'
+      | 'jumped'
+      | 'inaccurate'
+      | 'countryNotAllowed'
+      | 'failureReasons'
+      | 'lastMockedAt'
+      | 'lastJumpedAt'
+      | 'lastInaccurateAt'
+    >
+  >;
 
 export interface TrackedUser {
   id?: string;
@@ -208,9 +260,16 @@ export interface TrackedUser {
   country?: RegionRef | null;
   state?: RegionRef | null;
   beacons?: Record<string, unknown>[];
+  /**
+   * The user's fraud state. A `track` response to a publishable key (an app or browser) has only `passed` and
+   * `device`; secret-key responses and webhooks have the whole object (see {@link FraudState}).
+   */
   fraud?: FraudState;
   trip?: Trip | null;
   metadata?: Metadata | null;
+  /** The stored location's own time: the `recordedAt` the fix was sent with (taken as now if it was more than 5 minutes ahead). */
+  recordedAt?: string;
+  /** When MapSocket last received a fix for the user, by the server's clock (not the fix's `recordedAt`). */
   lastSeenAt?: string;
   updatedAt?: string;
   createdAt?: string;
@@ -283,7 +342,12 @@ export interface TrackInput {
 }
 
 export interface TrackResponse {
+  /** The user after this fix. With a publishable key, `user.fraud` is only `{ passed, device }`. */
   user?: TrackedUser;
+  /**
+   * Events this fix fired. With a publishable key `user.blocked` is left out (`user.failed_fraud_check` stays); a
+   * webhook or `events.list` still has it.
+   */
   events: GeoEvent[];
   geofences: Geofence[];
   place?: PlaceRef | null;
@@ -845,8 +909,8 @@ export interface FraudCheckResult {
 
 export interface FraudUserResult {
   userId: string;
-  /** The user's current fraud state. */
-  fraud: FraudState;
+  /** The user's current fraud state (the whole object). */
+  fraud: FullFraudState;
   /** Their latest signals (up to 50), newest first. */
   signals: FraudSignalRecord[];
   [key: string]: unknown;

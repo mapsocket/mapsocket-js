@@ -3,6 +3,24 @@
 All notable changes to `@mapsocket/sdk` are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `TrackedUser.recordedAt`: the stored location's own time (the fix's `recordedAt`). `lastSeenAt` is now documented
+  as the server's clock when the fix arrived, which is what the API returns.
+- Types `PublicFraudState` (`{ passed, device }`, what a `track` response to a publishable key has as `user.fraud`)
+  and `FullFraudState` (the whole object, as secret-key responses, webhooks and `fraud.getUser` return it).
+
+### Changed
+
+- `FraudState` (the type of `TrackedUser.fraud`) now marks every field but `passed` and `device` optional and
+  "Secret key only": the API no longer returns score, level, signals, reasons, block and bypass state or network
+  facts to a publishable key. Code that read those fields as always present may need a `?.` or a check.
+  `FraudUserResult.fraud` (`fraud.getUser`) is `FullFraudState`, so it is unchanged in practice.
+- Docs: a `track` response to a publishable key leaves out `user.blocked` events, and `fraud.challenge` has a
+  per-client-address limit with a publishable key (60 a minute) besides the per-device one.
+
 ## [0.5.0] - 2026-12-25
 
 ### Added
