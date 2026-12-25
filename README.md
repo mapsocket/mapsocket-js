@@ -151,7 +151,7 @@ Other errors: 400 `invalid_attestation`, 409 `attestation_key_unknown` and 429 `
 per device and, with a publishable key, 60 a minute per client address).
 
 A `track` response to a publishable key (an app or the browser tracker) has only `{ passed, device }` as
-`user.fraud`, and its events leave out `user.blocked`; secret-key calls, webhooks and `fraud.getUser` get the whole
+`user.fraud`, and its events leave out `user.blocked` and `user.unblocked`; secret-key calls, webhooks and `fraud.getUser` get the whole
 state (score, level, signals, reasons, block state, network). The user's `recordedAt` is the stored fix's own time,
 and `lastSeenAt` is when MapSocket received it, by the server's clock.
 

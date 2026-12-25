@@ -52,6 +52,7 @@ export const GEO_EVENT_TYPES = [
   'user.stopped_trip',
   'user.failed_fraud_check',
   'user.blocked',
+  'user.unblocked',
 ] as const;
 
 export type KnownGeoEventType = (typeof GEO_EVENT_TYPES)[number];
@@ -115,6 +116,11 @@ export interface GeoEvent {
   createdAt: string;
   /** When the server received it. */
   actualCreatedAt?: string;
+  /**
+   * Extra facts for some types. user.blocked and user.unblocked: what made the change: `source` (`rule`, `api`,
+   * `dashboard` or `expired`), `blockedUntil`, and `rule` (1-based) for rule blocks. `null` for other types.
+   */
+  data?: Record<string, unknown> | null;
   [key: string]: unknown;
 }
 
@@ -345,7 +351,7 @@ export interface TrackResponse {
   /** The user after this fix. With a publishable key, `user.fraud` is only `{ passed, device }`. */
   user?: TrackedUser;
   /**
-   * Events this fix fired. With a publishable key `user.blocked` is left out (`user.failed_fraud_check` stays); a
+   * Events this fix fired. With a publishable key `user.blocked` and `user.unblocked` are left out (`user.failed_fraud_check` stays); a
    * webhook or `events.list` still has it.
    */
   events: GeoEvent[];
