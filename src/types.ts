@@ -67,6 +67,9 @@ export interface GeofenceRef {
   id: string;
   tag: string;
   externalId: string;
+  /** Your project and task ids: only there when the geofence has them (`externalProjectId` on create/upsert). */
+  externalProjectId?: string;
+  externalTaskId?: string;
   description: string;
   metadata?: Metadata;
   [key: string]: unknown;
@@ -421,6 +424,9 @@ export interface Geofence {
   type: 'circle' | 'polygon' | 'isochrone';
   tag: string;
   externalId: string;
+  /** Your project and task ids; `null` when the geofence has none. */
+  externalProjectId?: string | null;
+  externalTaskId?: string | null;
   description?: string;
   metadata?: Metadata;
   /** GeoJSON: a Point center for circles, a Polygon or MultiPolygon otherwise. */
@@ -463,6 +469,13 @@ export interface GeofenceWithDistance extends Geofence {
 export type OperatingHours = Partial<Record<'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun', [string, string][]>>;
 
 interface GeofenceCommonInput {
+  /**
+   * Your own project and task ids, 1–128 characters each, for linking the geofence to a task in your app. Set both
+   * or neither (default `null`; an upsert without them clears them). Each project + task pair can have one geofence:
+   * a pair another geofence already has is a 409 `task_taken`. Events and users carry them in their geofence.
+   */
+  externalProjectId?: string | null;
+  externalTaskId?: string | null;
   /** Shown in events and the dashboard. */
   description?: string;
   /** Up to 16 keys with string, number or boolean values. */
@@ -531,6 +544,9 @@ export type CreateGeofenceInput =
 export interface ListGeofencesParams {
   tag?: string;
   externalId?: string;
+  /** Only geofences with your project and/or task id. Both together find the one geofence for a task. */
+  externalProjectId?: string;
+  externalTaskId?: string;
   /** Search descriptions and ids. */
   q?: string;
   createdAfter?: DateInput;
@@ -892,10 +908,10 @@ export interface CreateTripInput {
   scheduledArrivalAt?: DateInput;
   metadata?: Metadata;
   /**
-   * Your own project and task ids, 1–128 characters each, for linking the trip to a task in your app. Set both or
-   * neither (default `null`). A project + task pair can have one active trip: starting a second one while another
-   * user's trip for it is still active is a 409 `task_taken` (completed, canceled and expired trips don't count).
-   * Trip events carry them.
+   * Secret key only (a publishable key gets 403 `secret_key_required`): your own project and task ids, 1–128
+   * characters each, for linking the trip to a task in your app. Set both or neither (default `null`). A project +
+   * task pair can have one active trip: starting a second one while another user's trip for it is still active is a
+   * 409 `task_taken` (completed, canceled and expired trips don't count). Trip events carry them.
    */
   externalProjectId?: string | null;
   externalTaskId?: string | null;
