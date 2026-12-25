@@ -126,13 +126,32 @@ describe('geofences.refresh', () => {
     expect(m.calls).toHaveLength(1);
   });
 
-  it('a 502 from the edge (not the API) is still retried', async () => {
-    vi.useFakeTimers();
-    const m = mockFetch(new Response('Bad Gateway', { status: 502 }), json(200, { geofence: isochrone }));
-    const p = client(m.fetch).geofences.refresh('depots', 'north');
-    await vi.advanceTimersByTimeAsync(1_000);
-    await expect(p).resolves.toEqual(isochrone);
-    expect(m.calls).toHaveLength(2);
+  it('is not retried after a timeout, a network error or any 5xx: each attempt may spend a recompute', async () => {
+    for (const r of [new Response('Bad Gateway', { status: 502 }), apiError(503, 'unavailable'), apiError(504, 'gateway_timeout'), new TypeError('fetch failed')]) {
+      const m = mockFetch(r);
+      await expect(client(m.fetch).geofences.refresh('depots', 'north')).rejects.toBeInstanceOf(MapSocketError);
+      expect(m.calls).toHaveLength(1);
+    }
+  });
+
+  it('waits at least 30 s (single) and 60 s (bulk), or the client or call timeout if longer', async () => {
+    const seen: number[] = [];
+    const real = globalThis.setTimeout;
+    const spy = (fn: () => void, ms?: number) => (seen.push(ms ?? 0), real(fn, ms));
+    globalThis.setTimeout = spy as typeof setTimeout;
+    try {
+      const m = mockFetch((c) => (c.url.endsWith('/refresh') ? json(200, { geofence: isochrone }) : json(200, { refreshed: [] })));
+      const ms = client(m.fetch);
+      await ms.geofences.refresh('depots', 'north');
+      await ms.geofences.refreshIsochrones();
+      await ms.geofences.refresh('depots', 'north', { timeoutMs: 5_000 });
+      const slow = new MapSocket({ secretKey: 'sk_live_example', fetch: m.fetch, timeoutMs: 90_000 });
+      await slow.geofences.refresh('depots', 'north');
+      await slow.geofences.refreshIsochrones({}, { timeoutMs: 120_000 });
+    } finally {
+      globalThis.setTimeout = real;
+    }
+    expect(seen).toEqual([30_000, 60_000, 5_000, 90_000, 120_000]);
   });
 
   it('429 rate_limited: waits a short Retry-After, and gives up at once on the hourly allowance (an hour)', async () => {

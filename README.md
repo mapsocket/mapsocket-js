@@ -220,7 +220,9 @@ do {
 A project can recompute 1,000 isochrones an hour (single, bulk and dashboard together), then 429 `rate_limited` with
 `retryAfter`. Other errors: 409 `not_isochrone` (circles, polygons), 409 `geofence_changed` (replaced meanwhile), 409
 `refresh_running` (another bulk call is running), 502 `routing_unavailable` (the old polygon stays), 501
-`routing_not_configured`. A failed isochrone in a bulk call is listed in `failed` and keeps its old polygon.
+`routing_not_configured`. A failed isochrone in a bulk call is listed in `failed` and keeps its old polygon. Each
+attempt that reaches the API spends recomputes, so both are retried only after 429 `rate_limited`; `refresh` waits at
+least 30 s and `refreshIsochrones` 60 s (the API works for up to 20 s per call), or pass `{ timeoutMs }`.
 
 ### Trips with stops
 
@@ -288,10 +290,9 @@ The client retries automatically, up to `maxRetries` (3) times with exponential 
 429 `rate_limited` (waiting the `Retry-After` the API sent), 502, 503, 504, network errors and timeouts. Other 4xx
 errors, including 429 `monthly_quota_exceeded`, are never retried. Calls that aren't safe to send twice
 (`fraud.attest`, dataset creates and imports, `addColumn`, `tilesets.create`, `georef.upload` and `publish`,
-`geofences.refreshIsochrones`, `trips.skipStop`) are retried only after 429 `rate_limited`; a `georef.upload` from a
-stream is never retried. A 5xx that is the API's own answer isn't retried either: 503 `worker_unavailable` from
-`tilesets.update` (the edit is saved) and 502 `routing_unavailable` from `geofences.refresh` (each attempt spends one of
-the hourly recomputes).
+`geofences.refresh` and `refreshIsochrones`, `trips.skipStop`) are retried only after 429 `rate_limited`; a
+`georef.upload` from a stream is never retried. `tilesets.update` isn't retried after 503 `worker_unavailable`, the
+API's own answer that the edit was saved but not applied yet.
 
 ## Webhook quick start
 

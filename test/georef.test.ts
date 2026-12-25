@@ -138,6 +138,25 @@ describe('georef', () => {
     expect(limited.calls).toHaveLength(1);
   });
 
+  it('a streamed upload refused before it was read (402, network error) cancels and unlocks the source stream', async () => {
+    for (const reply of [apiError(402, 'plan_limit', 'Upgrade'), new TypeError('fetch failed')]) {
+      let cancelled: unknown = null;
+      const source = new ReadableStream<Uint8Array>({
+        pull(c) {
+          c.enqueue(PNG);
+        },
+        cancel(reason) {
+          cancelled = reason ?? 'cancelled';
+        },
+      });
+      // The API answers from the headers without reading the body.
+      const m = mockFetch(reply);
+      await expect(client(m.fetch).georef.upload(source)).rejects.toBeInstanceOf(MapSocketError);
+      expect(cancelled).not.toBeNull();
+      expect(source.locked).toBe(false);
+    }
+  });
+
   it('upload: retried after 429 rate_limited only; 503 busy, 413 and 402 come back as they are', async () => {
     const ok = mockFetch(apiError(429, 'rate_limited', 'slow down', { 'retry-after': '0' }), json(201, { map }));
     expect(await client(ok.fetch).georef.upload(PNG)).toEqual(map);

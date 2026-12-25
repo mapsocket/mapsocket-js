@@ -28,10 +28,10 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
   either key): length, min and max elevation, ascent, descent and the samples. `elevation(points)` works as before.
   The browser tracker has `getElevationProfile(input)`. Types `ElevationProfileInput`, `ElevationProfile`,
   `ElevationProfilePoint` and `LineStringGeometry`.
-- `geofences.refresh(tag, externalId)` (`POST /v1/geofences/{tag}/{externalId}/refresh`): recompute an isochrone;
-  502 `routing_unavailable` isn't retried. `geofences.refreshIsochrones({ tag?, after?, computedBefore?, limit? })`
-  (`POST /v1/geofences/refresh-isochrones`) resolves to `{ refreshed, failed, next, stopped }` and is retried only
-  after 429 `rate_limited`. `Geofence.isochroneComputedAt`. Types `RefreshIsochronesInput`,
+- `geofences.refresh(tag, externalId)` (`POST /v1/geofences/{tag}/{externalId}/refresh`): recompute an isochrone.
+  `geofences.refreshIsochrones({ tag?, after?, computedBefore?, limit? })` (`POST /v1/geofences/refresh-isochrones`)
+  resolves to `{ refreshed, failed, next, stopped }`. Both are retried only after 429 `rate_limited` (each attempt
+  spends one of the project's hourly recomputes) and wait at least 30 s and 60 s per attempt (`{ timeoutMs }`). `Geofence.isochroneComputedAt`. Types `RefreshIsochronesInput`,
   `RefreshIsochronesResult` and `RefreshIsochronesStop`.
 - Trips with stops: `CreateTripInput.stops` (1–25 geofence or point stops, secret key), `Trip.stops` and
   `Trip.currentStopIndex`, and `trips.skipStop(id, index)` (`POST /v1/trips/{id}/stops/{index}/skip`, retried only

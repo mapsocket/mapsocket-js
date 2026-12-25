@@ -105,6 +105,11 @@ abstract class Resource {
   constructor(protected readonly http: HttpClient) {}
 }
 
+/** One isochrone recompute: the routing engine gets 15 s. */
+const REFRESH_TIMEOUT_MS = 30_000;
+/** A bulk recompute: the API stops starting new ones after 20 s, and the one in progress gets 15 s. */
+const BULK_REFRESH_TIMEOUT_MS = 60_000;
+
 /** Geofence CRUD, import, search and checks. */
 export class Geofences extends Resource {
   /** `GET /v1/geofences` (secret key). */
@@ -170,13 +175,15 @@ export class Geofences extends Resource {
    * no events are sent: each user's next `track` is compared with the new polygon.
    *
    * Errors: 409 `not_isochrone` (a circle or polygon), 409 `geofence_changed` (replaced meanwhile: get it and retry),
-   * 502 `routing_unavailable` (the old polygon stays; not retried, as each attempt spends one of the project's 1,000
-   * recomputes an hour), 501 `routing_not_configured`, and 429 `rate_limited` with `retryAfter` once that hourly
-   * allowance is spent (waited out and retried only when it's a minute or less).
+   * 502 `routing_unavailable` (the old polygon stays), 501 `routing_not_configured`, and 429 `rate_limited` with
+   * `retryAfter` once the project's 1,000 recomputes an hour are spent (waited out and retried only when it's a
+   * minute or less). Each attempt that reaches the API spends one of those, so it's retried only after 429
+   * `rate_limited`, never after a timeout or a 5xx. Waits at least 30 s (the routing engine can take 15).
    */
-  async refresh(tag: string, externalId: string): Promise<Geofence> {
+  async refresh(tag: string, externalId: string, options: { timeoutMs?: number } = {}): Promise<Geofence> {
     const res = await this.http.request<{ geofence: Geofence }>('POST', `/v1/geofences/${seg(tag)}/${seg(externalId)}/refresh`, {
-      noRetryCodes: ['routing_unavailable'],
+      idempotent: false,
+      timeoutMs: options.timeoutMs ?? Math.max(this.http.timeoutMs, REFRESH_TIMEOUT_MS),
     });
     return res.geofence;
   }
@@ -188,14 +195,16 @@ export class Geofences extends Resource {
    *
    * Errors: 409 `refresh_running` (another bulk call for the project is running), 429 `rate_limited` with
    * `retryAfter` when nothing could be recomputed. Retried only after 429 `rate_limited`, never after a timeout or a
-   * 5xx: the first attempt may still be recomputing.
+   * 5xx: the first attempt may still be recomputing. Waits at least 60 s: the API works for up to 20 s, and the
+   * isochrone in progress then can take 15 more.
    */
-  async refreshIsochrones(input: RefreshIsochronesInput = {}): Promise<RefreshIsochronesResult> {
+  async refreshIsochrones(input: RefreshIsochronesInput = {}, options: { timeoutMs?: number } = {}): Promise<RefreshIsochronesResult> {
     const { computedBefore, ...rest } = input;
     const body = computedBefore === undefined ? rest : { ...rest, computedBefore: toIso(computedBefore) };
     const res = await this.http.request<RefreshIsochronesResult>('POST', '/v1/geofences/refresh-isochrones', {
       body,
       idempotent: false,
+      timeoutMs: options.timeoutMs ?? Math.max(this.http.timeoutMs, BULK_REFRESH_TIMEOUT_MS),
     });
     return { ...res, refreshed: res?.refreshed ?? [], failed: res?.failed ?? [], next: res?.next ?? null, stopped: res?.stopped ?? null };
   }
@@ -647,12 +656,17 @@ export class Georef extends Resource {
     let res: { map: GeorefMap };
     if (typeof ReadableStream !== 'undefined' && image instanceof ReadableStream) {
       const form = multipartStream(image, filename, options.name);
-      res = await this.http.request('POST', '/v1/georef/maps', {
-        rawBody: form.body,
-        contentType: form.contentType,
-        timeoutMs,
-        maxRetries: 0,
-      });
+      try {
+        res = await this.http.request('POST', '/v1/georef/maps', {
+          rawBody: form.body,
+          contentType: form.contentType,
+          timeoutMs,
+          maxRetries: 0,
+        });
+      } finally {
+        // Refused before it was all sent (a 402, a 413, a dropped connection): close the caller's stream.
+        await form.release();
+      }
     } else {
       const form = new FormData();
       if (options.name !== undefined) form.append('name', options.name);
@@ -738,7 +752,7 @@ function multipartStream(
   file: ReadableStream<Uint8Array>,
   filename: string,
   name: string | undefined,
-): { body: ReadableStream<Uint8Array>; contentType: string } {
+): { body: ReadableStream<Uint8Array>; contentType: string; release(): Promise<void> } {
   const bytes = new Uint8Array(12);
   globalThis.crypto.getRandomValues(bytes);
   const boundary = `----mapsocket${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
@@ -749,6 +763,7 @@ function multipartStream(
   head += 'Content-Type: application/octet-stream\r\n\r\n';
   const reader = file.getReader();
   let started = false;
+  let finished = false;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (!started) {
@@ -761,14 +776,28 @@ function multipartStream(
         controller.enqueue(value);
         return;
       }
+      finished = true;
       controller.enqueue(enc.encode(`\r\n--${boundary}--\r\n`));
       controller.close();
     },
     cancel(reason) {
+      finished = true;
       return reader.cancel(reason);
     },
   });
-  return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+  /** Cancel the source if it wasn't read to the end, and let go of it either way. */
+  const release = async () => {
+    if (!finished) {
+      finished = true;
+      await reader.cancel('MapSocket upload ended').catch(() => {});
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      /* a read still pending: the cancel above settles it */
+    }
+  };
+  return { body, contentType: `multipart/form-data; boundary=${boundary}`, release };
 }
 
 /** `elevation(points)` and `elevation.profile(input)`: either key. */
