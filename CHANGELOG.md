@@ -5,6 +5,10 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
 
 ## [Unreleased]
 
+- Event type `user.unblocked` (a block lifted through the API or dashboard, or a timed block that ran out), and
+  `GeoEvent.data`: for `user.blocked` and `user.unblocked`, `source` (`rule`, `api`, `dashboard` or `expired`),
+  `blockedUntil` and, for rule blocks, `rule`. `user.blocked` now also comes from API and dashboard blocks.
+
 ### Added
 
 - `TrackedUser.recordedAt`: the stored location's own time (the fix's `recordedAt`). `lastSeenAt` is now documented

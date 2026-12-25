@@ -156,6 +156,7 @@ describe('fraud', () => {
   it('knows the new event types and every signal code', () => {
     expect(GEO_EVENT_TYPES).toContain('user.failed_fraud_check');
     expect(GEO_EVENT_TYPES).toContain('user.blocked');
+    expect(GEO_EVENT_TYPES).toContain('user.unblocked');
     expect(FRAUD_SIGNAL_CODES).toHaveLength(26);
     expect(FRAUD_SIGNAL_CODES).toContain('fraud_automation');
     expect(FRAUD_SIGNAL_CODES).toContain('fraud_ip_tor');
