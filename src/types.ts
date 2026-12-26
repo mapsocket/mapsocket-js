@@ -628,6 +628,10 @@ export interface GeofenceCheckResult {
   inside: boolean;
   /** Meters to the edge. */
   distance?: number;
+  /**
+   * The geofence as the batch check's {@link GeofenceRef} has it: `id`, `tag`, `externalId`, `description`, and
+   * `externalProjectId` / `externalTaskId` only when the geofence has them.
+   */
   geofence?: Geofence;
   [key: string]: unknown;
 }

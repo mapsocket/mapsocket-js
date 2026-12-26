@@ -43,6 +43,8 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
   (1–128 characters each, both or neither; 409 `task_taken` if another geofence has the pair), on `Geofence` (`null`
   when not set) and on `GeofenceRef` (events, users and checks; only when the geofence has them), and as
   `ListGeofencesParams` filters.
+- `geofences.checkOne`: `GeofenceCheckResult.geofence.externalProjectId` / `externalTaskId` when the geofence has
+  them, as the batch check's references have them.
 - Trip project and task ids: `CreateTripInput.externalProjectId` and `externalTaskId` (secret key only, a publishable
   key gets 403 `secret_key_required`; 1–128 characters each, both or neither; 409 `task_taken` if another active trip
   has the pair), `Trip.externalProjectId` / `externalTaskId` (`null` when not set) and `TripRef.externalProjectId` /

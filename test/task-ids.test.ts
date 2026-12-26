@@ -166,4 +166,17 @@ describe('geofence project and task ids', () => {
     const user = await ms.users.get('driver-118');
     expect(user.geofences?.[0]?.externalProjectId).toBe('proj-17');
   });
+
+  it('geofences.checkOne returns them on the geofence when it has them, and leaves them out otherwise', async () => {
+    const task = { id: 'g1', tag: 'zone', externalId: 'z1', externalProjectId: 'proj-17', externalTaskId: 'task-204', description: '' };
+    const plain = { id: 'g2', tag: 'zone', externalId: 'z2', description: '' };
+    const m = mockFetch(json(200, { inside: true, distance: 0, geofence: task }), json(200, { inside: false, distance: 212.4, geofence: plain }));
+    const ms = client(m.fetch);
+    const one = await ms.geofences.checkOne('zone', 'z1', { latitude: 41.4, longitude: 2.1 });
+    expect(m.calls[0]!.url).toBe(`${BASE}/v1/geofences/zone/z1/check?coordinates=41.4%2C2.1`);
+    expect([one.geofence?.externalProjectId, one.geofence?.externalTaskId]).toEqual(['proj-17', 'task-204']);
+    const other = await ms.geofences.checkOne('zone', 'z2', { latitude: 41.4, longitude: 2.1 });
+    expect(other.geofence).toEqual(plain);
+    expect(other.geofence?.externalTaskId).toBeUndefined();
+  });
 });
