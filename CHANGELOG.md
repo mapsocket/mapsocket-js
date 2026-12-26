@@ -39,6 +39,18 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
   `GEO_EVENT_TYPES`. Types `TripStop` (`metadata` optional: publishable keys don't get it), `TripStopInput`,
   `TripStopStatus`, `TripEta`, `TripStopEventData`, `TripStopEvent`, `BlockEventData` and `TripRef` (the type of
   `GeoEvent.trip`, with `currentStopIndex` and `stopCount` for trips with stops).
+- Geofence project and task ids: `externalProjectId` and `externalTaskId` on `geofences.create` and `upsert` input
+  (1–128 characters each, both or neither; 409 `task_taken` if another geofence has the pair), on `Geofence` (`null`
+  when not set) and on `GeofenceRef` (events, users and checks; only when the geofence has them), and as
+  `ListGeofencesParams` filters.
+- `geofences.checkOne`: `GeofenceCheckResult.geofence.externalProjectId` / `externalTaskId` when the geofence has
+  them, as the batch check's references have them.
+- Trip project and task ids: `CreateTripInput.externalProjectId` and `externalTaskId` (secret key only, a publishable
+  key gets 403 `secret_key_required`; 1–128 characters each, both or neither; 409 `task_taken` if another active trip
+  has the pair), `Trip.externalProjectId` / `externalTaskId` (`null` when not set) and `TripRef.externalProjectId` /
+  `externalTaskId` (only when the trip has them). The browser tracker's `startTrip` input leaves them out.
+- Filters: `ListTripsParams.externalProjectId` / `externalTaskId`, and `ListEventsParams.tripId` (one trip's events,
+  by its MapSocket id) and `externalProjectId` / `externalTaskId` (events at a geofence, or on a trip, with them).
 - `Tilesets`, `Georef` and the `ElevationApi` type are exported.
 - `TrackedUser.recordedAt`: the stored location's own time (the fix's `recordedAt`). `lastSeenAt` is now documented
   as the server's clock when the fix arrived, which is what the API returns.

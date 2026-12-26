@@ -67,6 +67,9 @@ export interface GeofenceRef {
   id: string;
   tag: string;
   externalId: string;
+  /** Your project and task ids: only there when the geofence has them (`externalProjectId` on create/upsert). */
+  externalProjectId?: string;
+  externalTaskId?: string;
   description: string;
   metadata?: Metadata;
   [key: string]: unknown;
@@ -139,6 +142,9 @@ export interface TripRef {
   destinationGeofenceExternalId?: string | null;
   eta?: TripEta | null;
   metadata?: Metadata;
+  /** Your project and task ids: only there when the trip has them (`CreateTripInput.externalProjectId`). */
+  externalProjectId?: string;
+  externalTaskId?: string;
   /** Trips with stops: the current stop's index (from 0), or `null` once every stop is done. */
   currentStopIndex?: number | null;
   /** Trips with stops: how many stops it has. */
@@ -418,6 +424,9 @@ export interface Geofence {
   type: 'circle' | 'polygon' | 'isochrone';
   tag: string;
   externalId: string;
+  /** Your project and task ids; `null` when the geofence has none. */
+  externalProjectId?: string | null;
+  externalTaskId?: string | null;
   description?: string;
   metadata?: Metadata;
   /** GeoJSON: a Point center for circles, a Polygon or MultiPolygon otherwise. */
@@ -460,6 +469,13 @@ export interface GeofenceWithDistance extends Geofence {
 export type OperatingHours = Partial<Record<'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun', [string, string][]>>;
 
 interface GeofenceCommonInput {
+  /**
+   * Your own project and task ids, 1–128 characters each, for linking the geofence to a task in your app. Set both
+   * or neither (default `null`; an upsert without them clears them). Each project + task pair can have one geofence:
+   * a pair another geofence already has is a 409 `task_taken`. Events and users carry them in their geofence.
+   */
+  externalProjectId?: string | null;
+  externalTaskId?: string | null;
   /** Shown in events and the dashboard. */
   description?: string;
   /** Up to 16 keys with string, number or boolean values. */
@@ -528,6 +544,9 @@ export type CreateGeofenceInput =
 export interface ListGeofencesParams {
   tag?: string;
   externalId?: string;
+  /** Only geofences with your project and/or task id. Both together find the one geofence for a task. */
+  externalProjectId?: string;
+  externalTaskId?: string;
   /** Search descriptions and ids. */
   q?: string;
   createdAfter?: DateInput;
@@ -609,6 +628,10 @@ export interface GeofenceCheckResult {
   inside: boolean;
   /** Meters to the edge. */
   distance?: number;
+  /**
+   * The geofence as the batch check's {@link GeofenceRef} has it: `id`, `tag`, `externalId`, `description`, and
+   * `externalProjectId` / `externalTaskId` only when the geofence has them.
+   */
   geofence?: Geofence;
   [key: string]: unknown;
 }
@@ -841,6 +864,9 @@ export interface Trip {
   id: string;
   externalId: string;
   userId: string;
+  /** Your project and task ids, from `CreateTripInput`; `null` when the trip has none. */
+  externalProjectId?: string | null;
+  externalTaskId?: string | null;
   mode?: TravelMode;
   status: TripStatus | (string & {});
   destinationGeofenceTag?: string | null;
@@ -886,6 +912,14 @@ export interface CreateTripInput {
   scheduledArrivalAt?: DateInput;
   metadata?: Metadata;
   /**
+   * Secret key only (a publishable key gets 403 `secret_key_required`): your own project and task ids, 1–128
+   * characters each, for linking the trip to a task in your app. Set both or neither (default `null`). A project +
+   * task pair can have one active trip: starting a second one while another user's trip for it is still active is a
+   * 409 `task_taken` (completed, canceled and expired trips don't count). Trip events carry them.
+   */
+  externalProjectId?: string | null;
+  externalTaskId?: string | null;
+  /**
    * Secret key only (a publishable key gets 403 `secret_key_required`): 1–25 stops, in order, instead of
    * `destinationGeofenceTag` and `destinationGeofenceExternalId` (both is a 400). The last one is the destination.
    */
@@ -914,6 +948,9 @@ export interface ListTripsParams {
   externalId?: string;
   destinationGeofenceTag?: string;
   destinationGeofenceExternalId?: string;
+  /** Only trips with your project and/or task id. */
+  externalProjectId?: string;
+  externalTaskId?: string;
   /** `true` for trips behind their scheduled arrival. */
   delayed?: boolean;
   createdAfter?: DateInput;
@@ -929,6 +966,11 @@ export interface ListEventsParams {
   userId?: string;
   geofenceTag?: string;
   geofenceExternalId?: string;
+  /** Events at a geofence, or on a trip, with your project and/or task id. */
+  externalProjectId?: string;
+  externalTaskId?: string;
+  /** One trip's events: its MapSocket id (a UUID, not your `externalId`). */
+  tripId?: string;
   verification?: Verification;
   createdAfter?: DateInput;
   createdBefore?: DateInput;

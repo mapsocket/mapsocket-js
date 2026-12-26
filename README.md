@@ -249,6 +249,39 @@ await mapsocket.trips.skipStop(trip.id, 1); // user.updated_trip; 400 for the la
 A publishable key can't start a trip with stops (403 `secret_key_required`), and its responses and events show stops
 without `metadata`.
 
+### Project and task ids
+
+`externalProjectId` and `externalTaskId` (1–128 characters each, both or neither) link a geofence or a trip to a task
+in your app. Each project + task pair can have one geofence, and one active trip: a pair another geofence has, or
+starting another user's trip for it while one is still active, is a 409 `task_taken` (completed, canceled and expired
+trips don't count). On a trip they're secret key only (a publishable key gets 403 `secret_key_required`, and the
+browser tracker's `startTrip` leaves them out), and a publishable key can't restart (reuse the `externalId` of) a trip
+linked to a task either. Geofences and trips have them (`null` when not set); events and users
+carry them in `geofence` / `trip` when set. `geofences.list`, `trips.list` and `events.list` filter by them (on
+events, a geofence or a trip with them); `events.list({ tripId })` returns one trip's events (by its MapSocket id).
+In a geofence import they're CSV columns or GeoJSON feature properties.
+
+```ts
+await mapsocket.geofences.upsert('zones', 'z1', {
+  type: 'polygon',
+  geometry: { type: 'Polygon', coordinates: [[[-9.15, 38.71], [-9.14, 38.71], [-9.14, 38.72], [-9.15, 38.71]]] },
+  externalProjectId: 'proj-17',
+  externalTaskId: 'task-204',
+});
+const [zone] = await mapsocket.geofences.list({ externalProjectId: 'proj-17', externalTaskId: 'task-204' });
+
+const { trip } = await mapsocket.trips.create({ // secret key
+  externalId: 'order-1001',
+  userId: 'courier-7',
+  destinationGeofenceTag: 'stores',
+  destinationGeofenceExternalId: 'lisbon-chiado',
+  externalProjectId: 'proj-17',
+  externalTaskId: 'task-204',
+});
+const active = await mapsocket.trips.list({ externalProjectId: 'proj-17', status: ['started', 'approaching'] });
+const events = await mapsocket.events.list({ tripId: trip.id });
+```
+
 From your server, pass the end user's IP as `ip` to `track` and `fraud.check` so the network signals (Tor,
 datacenter, IP country) run on their address rather than your server's. Only secret-key calls can send it (with a publishable key the API
 returns 400, and the connecting IP is used); without it, those signals are skipped. They run on paid plans once the project turns on network signals in its fraud settings.
@@ -352,7 +385,7 @@ MapSocket.stopTracking();
 | `stopTracking()` / `isTracking()` | |
 | `on('events' \| 'location' \| 'error', listener)` | Returns an unsubscribe function |
 | `getContext(lat, lng)` / `searchPlaces(params)` / `getElevation(points, units?)` / `getElevationProfile(input)` | Publishable-key calls |
-| `startTrip(input)` / `updateTrip(id, input)` | Trips for the current user (one destination; stops need a secret key) |
+| `startTrip(input)` / `updateTrip(id, input)` | Trips for the current user (one destination; stops and project/task ids need a secret key) |
 | `flushQueue()` / `queueLength()` | The offline queue |
 
 Presets: `efficient` (about every 15 min after a significant move, low accuracy), `responsive` (about every 2–3 min
