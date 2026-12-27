@@ -117,26 +117,49 @@ unwrapped). `delete` methods resolve to `undefined`.
 | `fraud.attest({ platform, userId, deviceId, nonce, token?, keyId?, attestation?, assertion? })` (either key; paid plans) | `POST /v1/fraud/attest` |
 | `datasets.list()` / `create(input)` / `get(name)` / `update(name, input)` / `delete(name)` | `/v1/datasets…` |
 | `datasets.addColumn(name, { name, type })` / `dropColumn(name, column)` | `/v1/datasets/{name}/columns…` |
-| `datasets.listFeatures(name, { bbox?, limit?, cursor? })` / `features(name, { bbox?, limit? })` (async iterator over every page) | `GET /v1/datasets/{name}/features` |
-| `datasets.getFeature(name, id)` / `putFeature(name, id, feature)` / `deleteFeature(name, id)` | `/v1/datasets/{name}/features/{id}` |
-| `datasets.writeFeatures(name, { upsert?, delete? })` (up to 1000, one transaction) | `POST /v1/datasets/{name}/features` |
+| `datasets.listFeatures(name, { bbox?, filter?, properties?, limit?, cursor?, count? })` / `features(name, { bbox?, filter?, properties?, limit? })` (async iterator over every page) | `GET /v1/datasets/{name}/features` |
+| `datasets.getFeature(name, id)` / `putFeature(name, id, feature)` / `patchFeature(name, id, { properties?, geometry? })` / `deleteFeature(name, id)` | `/v1/datasets/{name}/features/{id}` |
+| `datasets.writeFeatures(name, { upsert?, patch?, delete? })` (up to 1000 in all, one transaction) | `POST /v1/datasets/{name}/features` |
 | `datasets.import(name, file, { filename, mode?, idProperty?, layer?, autoColumns? })` / `getImport(name, id)` / `listImports(name)` | `/v1/datasets/{name}/import…` |
-| `datasets.export(name)` | `GET /v1/datasets/{name}/export` |
+| `datasets.export(name, { bbox?, filter?, properties? })` | `GET /v1/datasets/{name}/export` |
 | `tilesets.list()` / `create(input)` / `get(name)` / `update(name, input)` / `delete(name)` / `deploy(name)` | `/v1/tilesets…` |
 | `georef.list()` / `upload(image, { name?, filename? })` / `get(id)` / `update(id, input)` / `publish(id)` / `delete(id)` | `/v1/georef/maps…` |
 | `georef.image(id)` / `georef.download(id)` (binary) | `GET /v1/georef/maps/{id}/image`, `…/download` |
 
 Hosted datasets: features are GeoJSON with your own `id`; their tiles, from tilesets (`tilesets`, below, or the
-dashboard), follow every write. `datasets.import` sends the file (a string, `Blob`, `ArrayBuffer` or `Uint8Array`) as it is, and it and `export` wait
+dashboard), follow every write. A dataset can also serve its own tiles, with no tileset: `tiles: true` on `create` or
+`update` (off by default, as any key of the project, publishable ones in browsers too, then reads every column and
+`external_id` through them; a tileset serves only the columns it lists). The dataset then has `tileJsonUrl`, `tileUrl`
+and `eventsUrl` (`null` while `tiles` is off) and `tilesStatus` (`off`, `live`, or `quarantined` with
+`tilesStatusReason` and `tilesQuarantinedUntil` while its tiles are paused after crashes of the tile server); a tileset
+has the same three `tiles…` fields. `featuresUrl` is the dataset's GeoJSON endpoint. `datasets.import` sends the file (a string, `Blob`, `ArrayBuffer` or `Uint8Array`) as it is, and it and `export` wait
 at least 2 minutes per attempt. Imports, `datasets.create` and `addColumn` are retried only after 429 `rate_limited`,
 which the API sends before doing anything: after a timeout or a 5xx the first attempt may have worked. Ids and names of
 `.` or `..` are refused in URL paths (URLs would resolve them); `deleteFeature` deletes such an id in a batch instead.
 
+Reads take `filter`: `column:op[:value]` on a declared column, a string or a list of up to 10, all of which apply.
+Ops are `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in` (a comma list; `\,` is a comma in a value), `prefix` and `contains`
+(text, case-insensitive), `isnull` and `notnull`. `properties` picks the columns returned (`[]` for none), and
+`count: true` adds `count` and `countCapped` (stops past 100,000) to a page; `limit: 0` gives the count alone.
+`export` takes `bbox`, `filter` and `properties` too. Errors: 400 `invalid_filter`, `invalid_properties` and
+`filter_too_broad` (past the 8 s read timeout); 503 `reads_busy` is retried. `patchFeature` and a batch's `patch` set the
+properties they name (`null` clears one), keep the rest and replace the geometry if given; a feature that isn't there
+is 404 `not_found`.
+
 ```ts
 await mapsocket.datasets.writeFeatures('stores', {
   upsert: [{ id: 'store-17', geometry: { type: 'Point', coordinates: [2.3522, 48.8566] }, properties: { status: 'open' } }],
+  patch: [{ id: 'store-9', properties: { status: 'closed' } }],
 });
-for await (const store of mapsocket.datasets.features('stores', { bbox: [2, 48, 3, 49] })) console.log(store.id);
+await mapsocket.datasets.patchFeature('stores', 'store-17', { properties: { rating: 4.5 } });
+for await (const store of mapsocket.datasets.features('stores', { bbox: [2, 48, 3, 49], filter: 'status:eq:open' })) {
+  console.log(store.id);
+}
+const { count } = await mapsocket.datasets.listFeatures('stores', { filter: ['status:eq:open', 'rating:gte:4'], limit: 0, count: true });
+
+// Its own live tiles, no tileset needed (every column is in them).
+const stores = await mapsocket.datasets.update('stores', { tiles: true });
+// stores.tileJsonUrl + '?key=pk_live_…'
 ```
 
 ### Tilesets

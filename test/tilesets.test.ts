@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MapSocket, MapSocketError } from '../src/index.js';
+import { MapSocket, MapSocketError, type Tileset } from '../src/index.js';
 import { apiError, json, mockFetch } from './helpers.js';
 
 const BASE = 'https://api.mapsocket.com';
@@ -12,7 +12,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const tileset = {
+const tileset: Tileset = {
   id: 'src_1',
   name: 'stores',
   minZoom: 0,
@@ -36,6 +36,9 @@ const tileset = {
   tileJsonUrl: 'https://tiles.mapsocket.com/t/u/p/stores.json',
   tileUrl: 'https://tiles.mapsocket.com/t/u/p/stores/{z}/{x}/{y}.pbf',
   eventsUrl: 'https://tiles.mapsocket.com/t/u/p/stores/events',
+  tilesStatus: 'live',
+  tilesStatusReason: null,
+  tilesQuarantinedUntil: null,
   lastUpdateAt: null,
   createdAt: '2026-12-25T10:00:00.000Z',
 };
@@ -63,6 +66,25 @@ describe('tilesets', () => {
       'DELETE /v1/tilesets/stores',
     ]);
     expect(m.calls[2]!.body).toEqual({ maxZoom: 16, attribution: null });
+  });
+
+  it('passes the tiles status through: quarantined with its reason and end, or null while not live', async () => {
+    const held: Tileset = {
+      ...tileset,
+      tilesStatus: 'quarantined',
+      tilesStatusReason: "The tile server crashed repeatedly while serving this tileset's tiles.",
+      tilesQuarantinedUntil: '2026-12-27T12:00:00.000Z',
+    };
+    const draft: Tileset = { ...tileset, status: 'draft', tilesStatus: null };
+    const m = mockFetch(json(200, { tileset: held }), json(200, { tileset: draft }));
+    const ts = client(m.fetch).tilesets;
+    const got = await ts.get('stores');
+    expect([got.tilesStatus, got.tilesStatusReason, got.tilesQuarantinedUntil]).toEqual([
+      'quarantined',
+      held.tilesStatusReason,
+      '2026-12-27T12:00:00.000Z',
+    ]);
+    expect((await ts.get('stores')).tilesStatus).toBeNull();
   });
 
   it('list tolerates a response without tilesets', async () => {

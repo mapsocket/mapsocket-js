@@ -1245,9 +1245,27 @@ export interface DatasetColumn {
   type: DatasetColumnType;
 }
 
+/** A dataset's own tiles: `off` (its `tiles` is off), `live`, or `quarantined` (paused after crashes of the tile server). */
+export type DatasetTilesStatus = 'off' | 'live' | 'quarantined';
+
 export interface Dataset {
   id: string;
   name: string;
+  /** The GeoJSON endpoint for its features (`/v1/datasets/{name}/features`), secret key. */
+  featuresUrl: string;
+  /** Whether the dataset serves its own vector tiles (every column and `external_id`), with no tileset. Default `false`. */
+  tiles: boolean;
+  tilesStatus: DatasetTilesStatus | (string & {});
+  /** Why its tiles are quarantined, and until when; `null` otherwise. */
+  tilesStatusReason: string | null;
+  /** ISO time the quarantine lifts; `null` otherwise. */
+  tilesQuarantinedUntil: string | null;
+  /** Its own tiles on the tile edge (add `?key=pk_live_…`, or send a secret key); `null` while `tiles` is off. */
+  tileJsonUrl: string | null;
+  /** `…/datasets/{name}/{z}/{x}/{y}.pbf`: one layer named after the dataset, zoom 0–14. `null` while `tiles` is off. */
+  tileUrl: string | null;
+  /** The live update stream (server-sent events); `null` while `tiles` is off. */
+  eventsUrl: string | null;
   description: string | null;
   /** `null`: mixed geometry. Polygon datasets take MultiPolygons too, and so on. */
   geometryType: DatasetGeometryType | null;
@@ -1269,12 +1287,20 @@ export interface CreateDatasetInput {
   description?: string;
   /** Up to 50. Names can't start with `_`; `id`, `external_id`, `geom` and `updated_at` are reserved. */
   columns?: DatasetColumn[];
+  /**
+   * Serve the dataset's own vector tiles (`tileJsonUrl`, `tileUrl`, `eventsUrl`). Default `false`: once on, any key of
+   * the project, publishable keys in browsers too, reads every column and `external_id` through them. A tileset serves
+   * only some columns. Not a boolean: 400 `invalid_dataset`.
+   */
+  tiles?: boolean;
 }
 
 export interface UpdateDatasetInput {
   /** Refused with 409 `dataset_in_use` while a tileset uses the dataset. */
   name?: string;
   description?: string | null;
+  /** Turn the dataset's own tiles on or off (see `CreateDatasetInput.tiles`). Left out: as it is. */
+  tiles?: boolean;
 }
 
 /** Your id for a feature, unique in its dataset: a string of 1–128 characters (not `.` or `..`), or an integer. */
@@ -1306,19 +1332,68 @@ export interface FeaturePage<P = Record<string, unknown>> {
   features: Feature<P>[];
   /** Pass as `cursor` for the next page; `null` on the last one. */
   nextCursor: string | null;
+  /** With `count: true`: the features the bbox and filters match, whatever the cursor; at most 100,000. */
+  count?: number;
+  /** With `count: true`: `true` when there are more than 100,000 (`count` is then 100,000). */
+  countCapped?: boolean;
 }
 
-export interface ListFeaturesParams {
+/**
+ * Which features a read returns, and what of them (`listFeatures`, `features`, `export`).
+ *
+ * Filters, `count` and filtered exports run read-only with an 8 s statement timeout (400 `filter_too_broad` past it)
+ * and take turns per project (503 `reads_busy`, retried).
+ */
+export interface FeatureQueryParams {
   /** `[west, south, east, north]`: features whose bounding box overlaps it. */
   bbox?: [number, number, number, number];
-  /** 1–1000, default 100. */
+  /**
+   * `column:op[:value]` on a declared column; up to 10, all of which apply. Ops: `eq`, `ne` (features with no value
+   * too), `lt`, `lte`, `gt`, `gte` (not on booleans), `in` (a comma list of up to 100; `\,` is a comma in a value,
+   * `\\` a backslash), `prefix` and `contains` (text only, case-insensitive, `%` and `_` literal), `isnull` and
+   * `notnull` (no value). Values are typed by the column: `true`/`false`, ISO 8601 timestamps (years 1 to 9999 UTC),
+   * numbers. An unknown column, op or bad value: 400 `invalid_filter`. Example: `['status:eq:open', 'rating:gte:4']`.
+   */
+  filter?: string | string[];
+  /** Only these columns in `properties`; `[]` for none. An unknown column: 400 `invalid_properties`. */
+  properties?: string[];
+}
+
+export interface ListFeaturesParams extends FeatureQueryParams {
+  /** 1–1000, default 100; 0 only with `count`. */
   limit?: number;
   cursor?: string;
+  /** Also return `count` (and `countCapped`): the features the bbox and filters match, whatever the cursor. */
+  count?: boolean;
+}
+
+export interface ExportDatasetOptions extends FeatureQueryParams {
+  /** Per attempt. Default the client's timeout or 120000, whichever is longer. */
+  timeoutMs?: number;
+}
+
+/**
+ * A change to one feature: the properties it names are set (`null` clears one) and the rest are kept; a geometry
+ * replaces the one there (it can't be removed).
+ */
+export interface FeaturePatch<P = Record<string, unknown>> {
+  geometry?: FeatureGeometry;
+  properties?: { [K in keyof P]?: P[K] | null };
+}
+
+/** A patch in a batch: the same, with the id of the feature to change. */
+export interface FeaturePatchInput<P = Record<string, unknown>> extends FeaturePatch<P> {
+  id: FeatureId;
 }
 
 export interface WriteFeaturesInput<P = Record<string, unknown>> {
   /** Added, or replacing the feature with the same id. */
   upsert?: FeatureInput<P>[];
+  /**
+   * Changed in place. An id that isn't in the dataset is 404 `not_found` and nothing is written; an id may appear only
+   * once in a call, upserts included. A bad patch (an unknown property, `geometry: null`): 400 `invalid_feature`.
+   */
+  patch?: FeaturePatchInput<P>[];
   /** Ids that aren't in the dataset are skipped. */
   delete?: FeatureId[];
 }
@@ -1415,6 +1490,8 @@ export interface UpdateTilesetInput {
 
 export type TilesetStatus = 'draft' | 'provisioning' | 'building' | 'live' | 'paused' | 'failed';
 
+export type TilesetTilesStatus = 'live' | 'quarantined';
+
 export interface TilesetLayer {
   dataset: string;
   properties: string[];
@@ -1444,6 +1521,12 @@ export interface Tileset {
   tileJsonUrl: string;
   tileUrl: string;
   eventsUrl: string;
+  /** `live` while it serves, `quarantined` while paused after crashes of the tile server; `null` while not live (see `status`). */
+  tilesStatus: TilesetTilesStatus | (string & {}) | null;
+  /** Why its tiles are quarantined, and until when; `null` otherwise. */
+  tilesStatusReason: string | null;
+  /** ISO time the quarantine lifts; `null` otherwise. */
+  tilesQuarantinedUntil: string | null;
   lastUpdateAt: string | null;
   createdAt: string;
   [key: string]: unknown;
