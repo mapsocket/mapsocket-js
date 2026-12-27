@@ -13,7 +13,12 @@ const MAX_RETRY_AFTER_MS = 60_000;
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-export type QueryValue = string | number | boolean | Date | null | undefined | readonly (string | number)[];
+/** A query parameter sent once per value (`?filter=a&filter=b`), where a plain array is comma-joined. */
+export class Repeated {
+  constructor(readonly values: readonly string[]) {}
+}
+
+export type QueryValue = string | number | boolean | Date | null | undefined | readonly (string | number)[] | Repeated;
 export type Query = Record<string, QueryValue>;
 
 export interface HttpClientOptions {
@@ -71,12 +76,19 @@ export function toIso(d: DateInput): string {
   return d instanceof Date ? d.toISOString() : d;
 }
 
-/** `?a=1&b=x,y`: arrays are comma-joined, Dates become ISO strings, undefined/null/empty arrays are left out. */
+/**
+ * `?a=1&b=x,y`: arrays are comma-joined, `Repeated` values are sent once each, Dates become ISO strings,
+ * undefined/null/empty arrays are left out.
+ */
 export function encodeQuery(query: Query | undefined): string {
   if (!query) return '';
   const parts: string[] = [];
   for (const [k, v] of Object.entries(query)) {
     if (v === undefined || v === null) continue;
+    if (v instanceof Repeated) {
+      for (const one of v.values) parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(one)}`);
+      continue;
+    }
     let s: string;
     if (Array.isArray(v)) {
       if (v.length === 0) continue;

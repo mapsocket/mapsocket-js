@@ -1,5 +1,5 @@
 import { MapSocketError } from './errors.js';
-import { formatLatLng, HttpClient, isBrowser, seg, toIso, type FetchLike } from './http.js';
+import { formatLatLng, HttpClient, isBrowser, Repeated, seg, toIso, type FetchLike, type Query } from './http.js';
 import * as shared from './shared.js';
 import type {
   CreateTilesetInput,
@@ -20,10 +20,13 @@ import type {
   Dataset,
   DatasetColumn,
   DatasetImport,
+  ExportDatasetOptions,
   Feature,
   FeatureId,
   FeatureInput,
   FeaturePage,
+  FeaturePatch,
+  FeatureQueryParams,
   ImportDatasetOptions,
   ListFeaturesParams,
   UpdateDatasetInput,
@@ -442,7 +445,16 @@ export class Fraud extends Resource {
 /** Uploads and exports wait at least this long per attempt (or the client's timeout, if it's longer). */
 const LONG_TIMEOUT_MS = 120_000;
 
-/** Hosted datasets: your features stored by MapSocket, served as live tiles by tilesets (`tilesets`, or the dashboard). Secret key. */
+/** `bbox`, each `filter` as a parameter of its own, and `properties` comma-joined (`''` for none). */
+function featureQuery(p: FeatureQueryParams): Query {
+  const filter = p.filter === undefined ? undefined : new Repeated(typeof p.filter === 'string' ? [p.filter] : p.filter);
+  return { bbox: p.bbox, filter, properties: p.properties?.join(',') };
+}
+
+/**
+ * Hosted datasets: your features stored by MapSocket, served as live tiles by tilesets (`tilesets`, or the dashboard)
+ * or by the dataset itself (`tiles: true`). Secret key.
+ */
 export class Datasets extends Resource {
   /** `GET /v1/datasets`. */
   async list(): Promise<Dataset[]> {
@@ -462,7 +474,7 @@ export class Datasets extends Resource {
     return res.dataset;
   }
 
-  /** `PATCH /v1/datasets/{name}`: rename it or change its description. */
+  /** `PATCH /v1/datasets/{name}`: rename it, change its description, or turn its own tiles on or off (`tiles`). */
   async update(name: string, input: UpdateDatasetInput): Promise<Dataset> {
     const res = await this.http.request<{ dataset: Dataset }>('PATCH', `/v1/datasets/${seg(name)}`, { body: input });
     return res.dataset;
@@ -488,21 +500,27 @@ export class Datasets extends Resource {
     return res.dataset;
   }
 
-  /** `GET /v1/datasets/{name}/features`: one page, in the order features were added. */
+  /**
+   * `GET /v1/datasets/{name}/features`: one page, in the order features were added, of those the bbox and filters
+   * match. With `count: true` the page also has `count` and `countCapped` (`limit: 0` for the count alone).
+   */
   async listFeatures<P = Record<string, unknown>>(name: string, params: ListFeaturesParams = {}): Promise<FeaturePage<P>> {
     return this.http.request<FeaturePage<P>>('GET', `/v1/datasets/${seg(name)}/features`, {
-      query: { bbox: params.bbox, limit: params.limit, cursor: params.cursor },
+      query: { ...featureQuery(params), limit: params.limit, cursor: params.cursor, count: params.count ? true : undefined },
     });
   }
 
-  /** Every feature (in a bbox), page after page: `for await (const f of mapsocket.datasets.features('stores')) …`. */
+  /**
+   * Every feature (in a bbox, matching the filters), page after page:
+   * `for await (const f of mapsocket.datasets.features('stores', { filter: 'status:eq:open' })) …`.
+   */
   async *features<P = Record<string, unknown>>(
     name: string,
-    params: Omit<ListFeaturesParams, 'cursor'> = {},
+    params: Omit<ListFeaturesParams, 'cursor' | 'count'> = {},
   ): AsyncGenerator<Feature<P>, void, undefined> {
     let cursor: string | undefined;
     do {
-      const page = await this.listFeatures<P>(name, { ...params, cursor });
+      const page = await this.listFeatures<P>(name, { ...params, count: undefined, cursor });
       yield* page.features ?? [];
       const next = page.nextCursor ?? undefined;
       if (next !== undefined && next === cursor) {
@@ -524,6 +542,14 @@ export class Datasets extends Resource {
     });
   }
 
+  /**
+   * `PATCH /v1/datasets/{name}/features/{id}`: set the properties it names (`null` clears one), keep the rest, and
+   * replace the geometry if it has one. Resolves to the feature as it is now; 404 `not_found` if it isn't there.
+   */
+  async patchFeature<P = Record<string, unknown>>(name: string, id: FeatureId, patch: FeaturePatch<P>): Promise<Feature<P>> {
+    return this.http.request<Feature<P>>('PATCH', `/v1/datasets/${seg(name)}/features/${seg(String(id))}`, { body: patch });
+  }
+
   /** `DELETE /v1/datasets/{name}/features/{id}`. An id of `.` or `..` can't go in a URL, so it's deleted in a batch. */
   async deleteFeature(name: string, id: FeatureId): Promise<void> {
     if (id === '.' || id === '..') {
@@ -533,11 +559,11 @@ export class Datasets extends Resource {
     await this.http.request<void>('DELETE', `/v1/datasets/${seg(name)}/features/${seg(String(id))}`);
   }
 
-  /** `POST /v1/datasets/{name}/features`: up to 1000 upserts and deletes, in one transaction. */
+  /** `POST /v1/datasets/{name}/features`: up to 1000 upserts, patches and deletes in all, in one transaction. */
   async writeFeatures<P = Record<string, unknown>>(name: string, input: WriteFeaturesInput<P>): Promise<WriteFeaturesResult> {
     const upsert = input.upsert?.map((f) => ({ type: 'Feature' as const, ...f }));
     return this.http.request<WriteFeaturesResult>('POST', `/v1/datasets/${seg(name)}/features`, {
-      body: { upsert, delete: input.delete },
+      body: { upsert, patch: input.patch, delete: input.delete },
     });
   }
 
@@ -569,9 +595,16 @@ export class Datasets extends Resource {
     return res?.imports ?? [];
   }
 
-  /** `GET /v1/datasets/{name}/export`: the whole dataset as one FeatureCollection. */
-  async export<P = Record<string, unknown>>(name: string, options: { timeoutMs?: number } = {}): Promise<{ type: 'FeatureCollection'; features: Feature<P>[] }> {
+  /**
+   * `GET /v1/datasets/{name}/export`: the whole dataset, or what `bbox` and `filter` match (with only `properties`), as
+   * one FeatureCollection. A bad query is a 400 before the download starts.
+   */
+  async export<P = Record<string, unknown>>(
+    name: string,
+    options: ExportDatasetOptions = {},
+  ): Promise<{ type: 'FeatureCollection'; features: Feature<P>[] }> {
     return this.http.request('GET', `/v1/datasets/${seg(name)}/export`, {
+      query: featureQuery(options),
       timeoutMs: options.timeoutMs ?? Math.max(this.http.timeoutMs, LONG_TIMEOUT_MS),
     });
   }

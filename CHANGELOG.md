@@ -5,6 +5,28 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+### Added
+
+- A dataset's own tiles: `CreateDatasetInput.tiles` and `UpdateDatasetInput.tiles` (boolean, default `false`; not a
+  boolean is 400 `invalid_dataset`) turn them on and off. `Dataset` has `featuresUrl`, `tiles`, `tilesStatus`
+  (`off`, `live` or `quarantined`), `tilesStatusReason`, `tilesQuarantinedUntil`, and `tileJsonUrl`, `tileUrl` and
+  `eventsUrl` (`null` while `tiles` is off). Type `DatasetTilesStatus`.
+- `Tileset.tilesStatus` (`live`, `quarantined`, or `null` while not live), `tilesStatusReason` and
+  `tilesQuarantinedUntil`. Type `TilesetTilesStatus`.
+- Feature queries: `filter` (`column:op[:value]`, a string or a list of up to 10, each sent as a `filter` parameter
+  of its own) and `properties` (the columns returned; `[]` for none) on `datasets.listFeatures`, `features` and
+  `export`, and `export` takes `bbox` too. `listFeatures` takes `count: true`, and `FeaturePage` has `count` and
+  `countCapped`. Types `FeatureQueryParams` and `ExportDatasetOptions`.
+- `datasets.patchFeature(name, id, { properties?, geometry? })` (`PATCH /v1/datasets/{name}/features/{id}`): set the
+  properties it names (`null` clears one), keep the rest, replace the geometry if given. `WriteFeaturesInput.patch`:
+  the same in a batch, with each feature's `id`. Types `FeaturePatch` and `FeaturePatchInput`.
+
+### Fixed
+
+- `VERSION` (sent in the User-Agent) said `0.5.0` in 0.6.0. A test now keeps it equal to `package.json`'s version.
+
 ## [0.6.0] - 2026-12-26
 
 - Event type `user.unblocked` (a block lifted through the API or dashboard, or a timed block that ran out), and
