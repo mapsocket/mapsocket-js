@@ -11,6 +11,7 @@ import type {
   GeorefMap,
   RefreshIsochronesInput,
   RefreshIsochronesResult,
+  TileBuild,
   Tileset,
   UpdateGeorefInput,
   UpdateTilesetInput,
@@ -659,6 +660,30 @@ export class Tilesets extends Resource {
   async deploy(name: string): Promise<Tileset> {
     const res = await this.http.request<{ tileset: Tileset }>('POST', `/v1/tilesets/${seg(name)}/deploy`);
     return res.tileset;
+  }
+
+  /**
+   * `POST /v1/tilesets/{name}/build`: Build now, for a tileset with pre-built tiles on. Returns the build queued, or
+   * the open one if there is one already (so a retry never queues two). Counts against the plan's
+   * `tileBuildsPerMonth` once it starts. Errors: 400 `not_built` (pre-built tiles off), 409 `not_running` (paused or
+   * failed: `deploy` it first), 402 `plan_limit`, 429 `build_backoff` after two failed builds in a row of the same
+   * definition (`retryAfter` says when; never retried), 400 `tile_builds_off` where builds aren't available.
+   */
+  async build(name: string): Promise<TileBuild> {
+    const res = await this.http.request<{ build: TileBuild }>('POST', `/v1/tilesets/${seg(name)}/build`);
+    return res.build;
+  }
+
+  /** `GET /v1/tilesets/{name}/builds`: its last 20 builds, newest first. */
+  async listBuilds(name: string): Promise<TileBuild[]> {
+    const res = await this.http.request<{ builds?: TileBuild[] }>('GET', `/v1/tilesets/${seg(name)}/builds`);
+    return res?.builds ?? [];
+  }
+
+  /** `DELETE /v1/tilesets/{name}/builds/{buildId}`: cancel an open build; one that already ended is returned as it is. */
+  async cancelBuild(name: string, buildId: string): Promise<TileBuild> {
+    const res = await this.http.request<{ build: TileBuild }>('DELETE', `/v1/tilesets/${seg(name)}/builds/${seg(buildId)}`);
+    return res.build;
   }
 }
 

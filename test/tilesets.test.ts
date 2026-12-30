@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MapSocket, MapSocketError, type Tileset } from '../src/index.js';
+import { MapSocket, MapSocketError, type TileBuild, type Tileset } from '../src/index.js';
 import { apiError, json, mockFetch } from './helpers.js';
 
 const BASE = 'https://api.mapsocket.com';
@@ -145,6 +145,45 @@ describe('tilesets', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(p).resolves.toEqual(tileset);
     expect(m.calls).toHaveLength(2);
+  });
+
+  it('builds, lists builds and cancels one, and turns pre-built tiles on with update', async () => {
+    const build: TileBuild = {
+      id: 'b1', reason: 'manual', status: 'queued', attempt: 0, step: null, rows: null, tiles: null, bytes: null,
+      error: null, requestedAt: '2026-12-30T10:00:00.000Z', startedAt: null, finishedAt: null,
+    };
+    const built: Tileset = { ...tileset, tilesMode: 'built', build: { ...build, reason: 'first' }, builtAt: null, builtBytes: null };
+    const m = mockFetch(
+      json(200, { tileset: built }),
+      json(202, { build }),
+      json(200, { builds: [build] }),
+      json(200, { build: { ...build, status: 'canceled' } }),
+    );
+    const ts = client(m.fetch).tilesets;
+    expect((await ts.update('stores', { tiles: 'built' })).tilesMode).toBe('built');
+    expect(await ts.build('stores')).toEqual(build);
+    expect(await ts.listBuilds('stores')).toEqual([build]);
+    expect((await ts.cancelBuild('stores', 'b1')).status).toBe('canceled');
+    expect(m.calls.map((c) => `${c.method} ${c.url.replace(BASE, '')}`)).toEqual([
+      'PATCH /v1/tilesets/stores',
+      'POST /v1/tilesets/stores/build',
+      'GET /v1/tilesets/stores/builds',
+      'DELETE /v1/tilesets/stores/builds/b1',
+    ]);
+    expect(m.calls[0]!.body).toEqual({ tiles: 'built' });
+  });
+
+  it('listBuilds tolerates a response without builds; build_backoff and not_built are never retried', async () => {
+    const m = mockFetch(
+      json(200, {}),
+      apiError(429, 'build_backoff', 'Two builds failed in a row.', { 'Retry-After': '3600' }),
+      apiError(400, 'not_built', 'Pre-built tiles are off.'),
+    );
+    const ts = client(m.fetch).tilesets;
+    expect(await ts.listBuilds('stores')).toEqual([]);
+    await expect(ts.build('stores')).rejects.toMatchObject({ status: 429, code: 'build_backoff', retryAfter: 3600 });
+    await expect(ts.build('stores')).rejects.toMatchObject({ status: 400, code: 'not_built' });
+    expect(m.calls).toHaveLength(3);
   });
 
   it('refuses . and .. as names, and reports the API codes', async () => {
