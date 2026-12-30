@@ -186,6 +186,19 @@ describe('tilesets', () => {
     expect(m.calls).toHaveLength(3);
   });
 
+  it('build is retried only after 429 rate_limited', async () => {
+    vi.useFakeTimers();
+    const build = { id: 'b1', status: 'queued' };
+    const down = mockFetch(new Response('unavailable', { status: 503 }), json(202, { build }));
+    await expect(client(down.fetch).tilesets.build('stores')).rejects.toMatchObject({ status: 503 });
+    expect(down.calls).toHaveLength(1);
+    const limited = mockFetch(apiError(429, 'rate_limited', 'Slow down', { 'Retry-After': '0' }), json(202, { build }));
+    const p = client(limited.fetch).tilesets.build('stores');
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(p).resolves.toEqual(build);
+    expect(limited.calls).toHaveLength(2);
+  });
+
   it('refuses . and .. as names, and reports the API codes', async () => {
     const m = mockFetch(apiError(400, 'dashboard_only', '"own" reads your own database.'), apiError(402, 'plan_limit', 'Upgrade'));
     const ts = client(m.fetch).tilesets;

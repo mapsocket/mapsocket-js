@@ -664,13 +664,14 @@ export class Tilesets extends Resource {
 
   /**
    * `POST /v1/tilesets/{name}/build`: Build now, for a tileset with pre-built tiles on. Returns the build queued, or
-   * the open one if there is one already (so a retry never queues two). Counts against the plan's
-   * `tileBuildsPerMonth` once it starts. Errors: 400 `not_built` (pre-built tiles off), 409 `not_running` (paused or
+   * the open one if there is one already. Counts against the plan's `tileBuildsPerMonth` once it starts. Retried only
+   * after 429 `rate_limited`: after a timeout or 5xx the build may have been queued, and may have ended before a
+   * retry, which would queue another (check `listBuilds`). Errors: 400 `not_built` (pre-built tiles off), 409 `not_running` (paused or
    * failed: `deploy` it first), 402 `plan_limit`, 429 `build_backoff` after two failed builds in a row of the same
    * definition (`retryAfter` says when; never retried), 400 `tile_builds_off` where builds aren't available.
    */
   async build(name: string): Promise<TileBuild> {
-    const res = await this.http.request<{ build: TileBuild }>('POST', `/v1/tilesets/${seg(name)}/build`);
+    const res = await this.http.request<{ build: TileBuild }>('POST', `/v1/tilesets/${seg(name)}/build`, { idempotent: false });
     return res.build;
   }
 

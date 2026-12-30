@@ -11,7 +11,8 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
   and off; `tilesets.build(name)` (`POST /v1/tilesets/{name}/build`: the build queued, or the open one),
   `tilesets.listBuilds(name)` (`GET …/builds`, the last 20, newest first) and `tilesets.cancelBuild(name, buildId)`
   (`DELETE …/builds/{buildId}`). `Tileset` has `tilesMode`, `build`, `builtAt` and `builtBytes`. Types `TileBuild`,
-  `TileBuildReason` and `TileBuildStatus`. 429 `build_backoff` is never retried.
+  `TileBuildReason` and `TileBuildStatus`. `build` is retried only after 429 `rate_limited` (a build queued by a
+  first attempt may end before a retry, which would then start another); 429 `build_backoff` is never retried.
 
 ## [0.7.0] - 2026-12-27
 

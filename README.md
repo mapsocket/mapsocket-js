@@ -360,7 +360,7 @@ error code, e.g. `invalid_request`, `invalid_key`, `plan_limit`, `secret_key_req
 The client retries automatically, up to `maxRetries` (3) times with exponential backoff and jitter, only on
 429 `rate_limited` (waiting the `Retry-After` the API sent), 502, 503, 504, network errors and timeouts. Other 4xx
 errors, including 429 `monthly_quota_exceeded`, are never retried. Calls that aren't safe to send twice
-(`fraud.attest`, dataset creates and imports, `addColumn`, `tilesets.create`, `georef.upload` and `publish`,
+(`fraud.attest`, dataset creates and imports, `addColumn`, `tilesets.create` and `build`, `georef.upload` and `publish`,
 `geofences.refresh` and `refreshIsochrones`, `trips.skipStop`) are retried only after 429 `rate_limited`; a
 `georef.upload` from a stream is never retried. `tilesets.update` isn't retried after 503 `worker_unavailable`, the
 API's own answer that the edit was saved but not applied yet.
