@@ -123,6 +123,7 @@ unwrapped). `delete` methods resolve to `undefined`.
 | `datasets.import(name, file, { filename, mode?, idProperty?, layer?, autoColumns? })` / `getImport(name, id)` / `listImports(name)` | `/v1/datasets/{name}/import…` |
 | `datasets.export(name, { bbox?, filter?, properties? })` | `GET /v1/datasets/{name}/export` |
 | `tilesets.list()` / `create(input)` / `get(name)` / `update(name, input)` / `delete(name)` / `deploy(name)` | `/v1/tilesets…` |
+| `tilesets.build(name)` / `listBuilds(name)` / `cancelBuild(name, buildId)` | `/v1/tilesets/{name}/build`, `…/builds…` |
 | `georef.list()` / `upload(image, { name?, filename? })` / `get(id)` / `update(id, input)` / `publish(id)` / `delete(id)` | `/v1/georef/maps…` |
 | `georef.image(id)` / `georef.download(id)` (binary) | `GET /v1/georef/maps/{id}/image`, `…/download` |
 
@@ -180,6 +181,20 @@ const { tileset, deployError } = await mapsocket.tilesets.create({
 });
 if (deployError) await mapsocket.tilesets.deploy('stores');
 // Show it with a publishable key: `${tileset.tileJsonUrl}?key=pk_live_…`; `layerNames` are its source layers.
+```
+
+Pre-built tiles (Starter and up, within the plan's builds): `update(name, { tiles: 'built' })` has MapSocket build the
+whole tileset into a file and serve that, still following every write; it's served on demand until the first build is
+in. The tileset then has `tilesMode`, `build` (its open or last build), `builtAt` and `builtBytes`. `build(name)` builds
+it again now (or returns the open build), `listBuilds(name)` gives the last 20, `cancelBuild(name, id)` stops an open
+one, and `{ tiles: 'on_demand' }` turns them off. Errors: 402 `plan_limit` (the plan's built tilesets, builds a month or
+space), 400 `not_built` (pre-built tiles off), 409 `not_running` (paused or failed: `deploy` it), 429 `build_backoff`
+after two failed builds in a row (`retryAfter`; not retried).
+
+```ts
+await mapsocket.tilesets.update('stores', { tiles: 'built' });
+const build = await mapsocket.tilesets.build('stores'); // { id, status: 'queued', … }
+const [last] = await mapsocket.tilesets.listBuilds('stores'); // last.status: 'done' once it's served
 ```
 
 ### Georeferenced maps

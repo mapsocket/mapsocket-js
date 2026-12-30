@@ -1486,6 +1486,46 @@ export interface UpdateTilesetInput {
   attribution?: string | null;
   /** `null` clears it. */
   description?: string | null;
+  /**
+   * Pre-built tiles: `built` has MapSocket build the whole tileset into a file and serve that, `on_demand` (the
+   * default) draws each tile when first asked for. Turning them on is within the plan's `tileBuilds` (402
+   * `plan_limit` over it, and nothing in the same call is saved); a running tileset's first build is queued at once,
+   * and it's served on demand until that build is swapped in. `on_demand` cancels open builds and drops the file.
+   */
+  tiles?: TilesMode;
+}
+
+/** How a tileset's tiles are made: `built` (pre-built into a file) or `on_demand` (drawn when first asked for). */
+export type TilesMode = 'built' | 'on_demand';
+
+/**
+ * Why a build was made: `first` (pre-built tiles turned on), `manual` (`tilesets.build`), `definition` (zooms or
+ * layers changed), `stale` (rebuilt after a pause), `compact` (MapSocket's own, to fold in many edits).
+ */
+export type TileBuildReason = 'first' | 'manual' | 'definition' | 'stale' | 'compact';
+
+/** Open: `queued`, `running`, `built`, `swapping`. Ended: `done` (served), `failed`, `canceled`. */
+export type TileBuildStatus = 'queued' | 'running' | 'built' | 'swapping' | 'done' | 'failed' | 'canceled';
+
+/** One build of a tileset's pre-built tiles. */
+export interface TileBuild {
+  id: string;
+  reason: TileBuildReason | (string & {});
+  status: TileBuildStatus | (string & {});
+  /** Attempts so far (a build is retried after a crash, up to 3 times). */
+  attempt: number | null;
+  /** The builder's current step while it runs; `null` otherwise. */
+  step: string | null;
+  /** Rows read, tiles written and the file's size, as far as the build got; `null` before. */
+  rows: number | null;
+  tiles: number | null;
+  bytes: number | null;
+  /** Why it failed; `null` otherwise. */
+  error: string | null;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  [key: string]: unknown;
 }
 
 export type TilesetStatus = 'draft' | 'provisioning' | 'building' | 'live' | 'paused' | 'failed';
@@ -1529,6 +1569,13 @@ export interface Tileset {
   tilesQuarantinedUntil: string | null;
   lastUpdateAt: string | null;
   createdAt: string;
+  /** `built` while pre-built tiles are on (`update(name, { tiles })`); `on_demand` otherwise. */
+  tilesMode?: TilesMode | (string & {});
+  /** Its open build, or else its last one; `null` when it was never built. */
+  build?: TileBuild | null;
+  /** When the file it serves was built, and its size; `null` while it's served on demand. */
+  builtAt?: string | null;
+  builtBytes?: number | null;
   [key: string]: unknown;
 }
 

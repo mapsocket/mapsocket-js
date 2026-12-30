@@ -5,6 +5,14 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pre-built tiles for tilesets: `UpdateTilesetInput.tiles` (`'built'` or `'on_demand'`, type `TilesMode`) turns them on
+  and off; `tilesets.build(name)` (`POST /v1/tilesets/{name}/build`: the build queued, or the open one),
+  `tilesets.listBuilds(name)` (`GET …/builds`, the last 20, newest first) and `tilesets.cancelBuild(name, buildId)`
+  (`DELETE …/builds/{buildId}`). `Tileset` has `tilesMode`, `build`, `builtAt` and `builtBytes`. Types `TileBuild`,
+  `TileBuildReason` and `TileBuildStatus`. 429 `build_backoff` is never retried.
+
 ## [0.7.0] - 2026-12-27
 
 ### Added
