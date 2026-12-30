@@ -5,6 +5,8 @@ All notable changes to `@mapsocket/sdk` are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
 ### Added
 
 - Pre-built tiles for tilesets: `UpdateTilesetInput.tiles` (`'built'` or `'on_demand'`, type `TilesMode`) turns them on
